@@ -1,3 +1,7 @@
+---
+description: Set up MetaTrader in Docker on a Linux amd64 server with Docker. Create the desktop password, start the container, open the desktop and set up MetaTrader.
+---
+
 # Quick start
 
 You need a Linux server with Docker Engine on amd64 (x86-64), ~4 GB RAM, ~10 GB disk space, and SSH access (see [What you need](index.md#what-you-need)).

@@ -1,3 +1,7 @@
+---
+description: Build and test the metatrader-docker image in throwaway containers, see what CI checks, how releases work and how to preview this guide.
+---
+
 # Build it yourself
 
 Build and test the image, see what CI checks and how releases work, and preview this guide. There's no dev container: Docker is the toolchain, so everything below runs in throwaway containers, with local tools only without Docker.
@@ -56,7 +60,7 @@ release-please keeps a release pull request open with the next version and its `
 
 ## This guide
 
-The documentation is built with [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/) from `docs/` and `mkdocs.yml`. Dependencies are pinned with hashes in `docs/requirements.txt` (generated from `docs/requirements.in` via `pip-compile --generate-hashes`).
+The documentation is built with [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/) from `docs/`, `overrides/` and `mkdocs.yml`. Dependencies are pinned with hashes in `docs/requirements.txt` (generated from `docs/requirements.in` via `pip-compile --generate-hashes`).
 
 Preview it in a throwaway container on the same Python version as CI (`python-version` in `.github/workflows/docs.yml`):
 

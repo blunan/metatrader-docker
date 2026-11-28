@@ -1,4 +1,4 @@
-# 📈 metatrader-docker
+# 📈 MetaTrader in Docker
 
 [![Image build](https://img.shields.io/github/actions/workflow/status/blunan/metatrader-docker/image.yml?branch=main&label=image%20build)](https://github.com/blunan/metatrader-docker/actions/workflows/image.yml)
 [![Version](https://img.shields.io/github/v/release/blunan/metatrader-docker?label=version)](https://github.com/blunan/metatrader-docker/releases/latest)
@@ -53,7 +53,7 @@ Keep the password in your password manager (`sudo cat secrets/password` to view)
 **2. Save this as `compose.yaml`** in the same folder:
 
 ```yaml
-# metatrader-docker: MetaTrader in your browser, one container for one trading account.
+# MetaTrader in Docker: MetaTrader in your browser, one container for one trading account.
 services:
   metatrader-docker:
     image: ghcr.io/blunan/metatrader-docker:latest    # or pinned date tag e.g. :20261019.1

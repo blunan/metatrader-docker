@@ -1,3 +1,7 @@
+---
+description: Reach the MetaTrader desktop safely over an SSH tunnel, a VPN, Tailscale Serve or a reverse proxy such as Caddy, nginx, Traefik or cloudflared.
+---
+
 # Access and reverse proxy
 
 The container serves the desktop over HTTPS on port 3001 (no plain-HTTP port). The [quick start](quick-start.md) publishes to `127.0.0.1` only. Choose an access method below.

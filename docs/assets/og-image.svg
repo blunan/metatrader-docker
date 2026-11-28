@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <!-- Link-preview card source, in the layout of www.blunan.com's card. Render: see AGENTS.md.
+       The brand's font files on www.blunan.com name their families Source Sans 3 ExtraLight
+       (the 700 file) and IBM Plex Mono Medium, so those names come first. -->
+  <rect width="1200" height="630" fill="#0E0F14"/>
+  <rect width="12" height="630" fill="#F2A541"/>
+  <path fill="#F2A541" transform="translate(108 157) scale(5.3333)" d="m16 11.78 4.24-7.33 1.73 1-5.23 9.05-6.51-3.75L5.46 19H22v2H2V3h2v14.54L9.5 8z"/>
+  <text x="108" y="383" fill="#ECEAE4" font-family="'Source Sans 3 ExtraLight', 'Source Sans 3'" font-weight="700" font-size="84" letter-spacing="-0.84">MetaTrader in Docker</text>
+  <text x="108" y="463" fill="#F2A541" font-family="'IBM Plex Mono Medium', 'IBM Plex Mono'" font-weight="500" font-size="34">metatrader-docker.blunan.com</text>
+</svg>

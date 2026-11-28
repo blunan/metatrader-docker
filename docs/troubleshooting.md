@@ -1,3 +1,7 @@
+---
+description: Find the metatrader-docker logs, fix common problems, and recognize the startup messages that are safe to ignore.
+---
+
 # Troubleshooting
 
 Find the logs, fix common failures, and recognize startup messages you can ignore.

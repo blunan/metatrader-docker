@@ -1,4 +1,8 @@
-# metatrader-docker
+---
+description: Run MetaTrader 5, MetaEditor, Expert Advisors and Strategy Tester in a hardened Linux Docker container that you open in any browser.
+---
+
+# MetaTrader in Docker
 
 MetaTrader in your browser. Run the MetaTrader 5 terminal and MetaEditor in a lightweight Linux desktop container accessible from any browser: charts, Expert Advisors (EAs), MetaEditor, and Strategy Tester. One container runs one trading account.
 
