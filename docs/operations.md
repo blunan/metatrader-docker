@@ -1,3 +1,7 @@
+---
+description: Stop, restart and update the metatrader-docker container, check its health and halt trading fast when you need to.
+---
+
 # Operations and updates
 
 Stop, restart and update the container, check its health, and halt trading fast when you need to.

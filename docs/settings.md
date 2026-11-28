@@ -1,3 +1,7 @@
+---
+description: Configure MetaTrader in Docker with volume mounts and environment variables, from custom EAs and TLS certificates to backups and validation rules.
+---
+
 # Folders and settings
 
 File-based configuration (custom EAs, scripts, TLS certificates) is managed via volume mounts. Environment variables are configured under `environment` in `compose.yaml` (or `-e` with `docker run`). Changes apply on container recreation (`docker compose up -d`).

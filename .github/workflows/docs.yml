@@ -8,6 +8,7 @@ on:
     paths:
       - docs/**
       - mkdocs.yml
+      - overrides/**
       - compose.yaml
       - README.md
       - .github/workflows/docs.yml

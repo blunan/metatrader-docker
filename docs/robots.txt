@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://metatrader-docker.blunan.com/sitemap.xml

@@ -1,5 +1,5 @@
 # MkDocs configuration for https://metatrader-docker.blunan.com/.
-site_name: metatrader-docker
+site_name: MetaTrader in Docker
 site_description: MetaTrader in your browser, in a hardened container.
 site_url: https://metatrader-docker.blunan.com/
 repo_url: https://github.com/blunan/metatrader-docker
@@ -11,6 +11,7 @@ exclude_docs: |
 
 theme:
   name: material
+  custom_dir: overrides                        # search and link-preview metadata (overrides/main.html)
   font: false                                  # system fonts (no Google Fonts requests)
   favicon: assets/favicon.svg                  # material/chart-line icon in the brand accent (light/dark)
   icon:
@@ -38,6 +39,11 @@ theme:
     - content.tabs.link
     - search.highlight
     - toc.follow
+
+extra:
+  site_alternate_names:
+    - metatrader-docker
+    - metatrader-docker.blunan.com
 
 extra_css:
   - stylesheets/blunan-brand.css

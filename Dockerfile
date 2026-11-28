@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# metatrader-docker: MetaTrader in the browser, on linuxserver's Selkies desktop.
+# MetaTrader in Docker: MetaTrader in the browser, on linuxserver's Selkies desktop.
 FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:793fc3628ad6e089aecfd9f862de3ad5d9df05f1db783363c812f77d6541ccc3
 
 # Strip Wine debug symbols to save ~1 GB. Set false for crash backtraces.
@@ -177,7 +177,7 @@ ARG IMAGE_VERSION=dev
 ARG IMAGE_REVISION=
 ARG IMAGE_CREATED=
 # Override upstream base labels.
-LABEL org.opencontainers.image.title="metatrader-docker" \
+LABEL org.opencontainers.image.title="MetaTrader in Docker" \
       org.opencontainers.image.description="MetaTrader in the browser: WineHQ staging on linuxserver's Selkies desktop, secure by default. Not affiliated with MetaQuotes or Microsoft." \
       org.opencontainers.image.authors="Brayan Luna" \
       org.opencontainers.image.vendor="Brayan Luna" \
@@ -189,7 +189,7 @@ LABEL org.opencontainers.image.title="metatrader-docker" \
       org.opencontainers.image.revision="${IMAGE_REVISION}" \
       org.opencontainers.image.created="${IMAGE_CREATED}" \
       org.opencontainers.image.ref.name="" \
-      build_version="metatrader-docker version ${IMAGE_VERSION}" \
+      build_version="MetaTrader in Docker version ${IMAGE_VERSION}" \
       maintainer="Brayan Luna"
 
 # Healthcheck succeeds when MetaTrader and desktop respond.

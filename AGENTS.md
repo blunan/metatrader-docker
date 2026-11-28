@@ -2,7 +2,7 @@
 
 ## Project overview
 
-`metatrader-docker` runs MetaTrader 5, MetaEditor, Expert Advisors (EAs), and Strategy Tester inside a hardened Linux Docker container. The project targets `linux/amd64` exclusively. The container uses:
+**MetaTrader in Docker** (`metatrader-docker`) runs MetaTrader 5, MetaEditor, Expert Advisors (EAs), and Strategy Tester inside a hardened Linux Docker container. The project targets `linux/amd64` exclusively. The container uses:
 
 - Debian 13 (trixie).
 - LinuxServer.io Selkies desktop base image.
@@ -28,7 +28,7 @@
   - `access.sh`: access and security integration tests.
   - `python.sh`: Python integration tests.
   - `compose.dev.yaml`: overlay for a development container (project `mt-dev`, port 3201).
-- `docs/`, `mkdocs.yml`: documentation site (Material for MkDocs).
+- `docs/`, `overrides/`, `mkdocs.yml`: documentation site (Material for MkDocs); `overrides/` adds its search and link-preview metadata.
 - `.github/workflows/`: `image.yml` (image CI), `docs.yml` (documentation), `release.yml` (release-please).
 - `renovate.json`: dependency update policy.
 - `release-please-config.json`, `.release-please-manifest.json`, `CHANGELOG.md`: release automation; see [Versions and releases](#versions-and-releases).
@@ -354,10 +354,30 @@ Keep the README quick start synchronized with `compose.yaml`.
 
 ### Docs site
 
-- Material for MkDocs, from `docs/` and `mkdocs.yml`, published at <https://metatrader-docker.blunan.com/>. It must build with `mkdocs build --strict`; the `docs` workflow validates it.
+- Material for MkDocs, from `docs/`, `overrides/` and `mkdocs.yml`, published at <https://metatrader-docker.blunan.com/>. It must build with `mkdocs build --strict`; the `docs` workflow validates it.
 - `docs/stylesheets/blunan-brand.css` is the vendored brand theme; never edit it by hand.
 - The build tool is locked with hashes in `docs/requirements.txt`, generated from `docs/requirements.in` with `pip-compile --generate-hashes`, on the Python version that `.github/workflows/docs.yml` installs.
 - Link to repository files outside `docs/` with absolute GitHub URLs. Give headings that the README links to an explicit `{ #id }`.
+- **Search and link previews:** `overrides/main.html` adds Open Graph tags to every page. On the home page it also adds the `WebSite` structured data that Google names the site from: `site_name`, with `extra.site_alternate_names` as fallbacks. Without it, Google can show the parent domain's name (www.blunan.com's) instead.
+- **Page descriptions:** each page sets `description:` in its front matter: one plain sentence of about 110 to 160 characters, unique to the page. It's the search snippet and the link-preview text. No double quotes and no Markdown, since Material writes it into `<meta name="description">` unescaped, and no colon followed by a space, which breaks the YAML: MkDocs then drops the front matter without an error.
+- **Icons and preview card:** `docs/favicon.ico` and `docs/assets/apple-touch-icon.png` exist because Google Search ignores SVG favicons; they're rendered from `docs/assets/icon-tile.svg`. `docs/assets/og-image.png` is rendered from `docs/assets/og-image.svg`. After changing either source or `site_name`, render them again from the repository root:
+
+  ```sh
+  docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD/docs:/docs" -w /docs debian:trixie-slim sh -euc '
+    apt-get update -qq
+    apt-get install -qq -y --no-install-recommends ca-certificates curl icoutils librsvg2-bin woff2 >/dev/null
+    for f in source-sans-3-latin-700-normal ibm-plex-mono-latin-500-normal; do
+      curl -fsSL -o "/tmp/$f.woff2" "https://www.blunan.com/fonts/brand/$f.woff2"
+      woff2_decompress "/tmp/$f.woff2"
+    done
+    mkdir -p /usr/local/share/fonts && mv /tmp/*.ttf /usr/local/share/fonts/
+    for s in 16 32 48 180; do rsvg-convert -w "$s" -h "$s" -o "/tmp/$s.png" assets/icon-tile.svg; done
+    icotool -c -o favicon.ico /tmp/16.png /tmp/32.png /tmp/48.png
+    cp /tmp/180.png assets/apple-touch-icon.png
+    rsvg-convert -w 2400 -h 1260 -o assets/og-image.png assets/og-image.svg
+    chown "$(stat -c %u:%g .)" favicon.ico assets/apple-touch-icon.png assets/og-image.png
+  '
+  ```
 - Never document insecure configurations as recommended defaults.
 - When modifying behavior, update the relevant page:
   - `settings.md`: environment variables and configuration.

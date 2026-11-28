@@ -1,4 +1,4 @@
-# metatrader-docker: MetaTrader in your browser, one container for one trading account.
+# MetaTrader in Docker: MetaTrader in your browser, one container for one trading account.
 services:
   metatrader-docker:
     image: ghcr.io/blunan/metatrader-docker:latest    # or pinned date tag e.g. :20261019.1

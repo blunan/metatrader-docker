@@ -1,3 +1,7 @@
+---
+description: Verify the metatrader-docker image signature, inspect its SBOM and build provenance, and see every endpoint the container contacts.
+---
+
 # Security and verification
 
 Verify the image you run, inspect its SBOM and build provenance, and see every endpoint the container contacts.
