@@ -37,28 +37,33 @@ server {
   # Anything outside SUBFOLDER, when SUBFOLDER isn't "/".
   include /etc/nginx/mt/outside-subfolder.conf;
 
+  # Selkies' web client: static files only.
   location MT_SUBFOLDER {
     alias /usr/share/selkies/web/;
-    index index.html index.htm;
     try_files $uri $uri/ =404;
+    index index.html index.htm;
   }
 
-  # Selkies streaming endpoint via UNIX socket.
+  # Selkies' stream: one WebSocket per session, on its UNIX socket. The upgrade
+  # headers follow nginx's WebSocket proxying guide.
   location MT_SUBFOLDERapi {
-    proxy_set_header        Upgrade $http_upgrade;
-    proxy_set_header        Connection "upgrade";
-    proxy_set_header        Host $http_host;
-    proxy_set_header        X-Real-IP $remote_addr;
-    proxy_set_header        X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header        X-Forwarded-Proto $scheme;
-    proxy_http_version      1.1;
-    proxy_read_timeout      3600s;
-    proxy_send_timeout      3600s;
-    proxy_connect_timeout   3600s;
-    proxy_buffering         off;
+    proxy_pass http://unix:MT_SOCKET:;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    # Selkies compares the stream's Origin with this Host.
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # Sessions last hours, frames pass unbuffered, and uploads (with file
+    # transfers on) have no size cap.
+    proxy_connect_timeout 3600s;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
     proxy_request_buffering off;
-    client_max_body_size    0;
-    proxy_pass              http://unix:MT_SOCKET:;
+    client_max_body_size 0;
   }
 }
 
