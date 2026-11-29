@@ -1,10 +1,10 @@
 ---
-description: Stop, restart and update the metatrader-docker container, check its health and halt trading fast when you need to.
+description: Stop, restart, update and back up the metatrader-docker container, check its health and halt trading fast when you need to.
 ---
 
 # Operations and updates
 
-Stop, restart and update the container, check its health, and halt trading fast when you need to.
+Stop, restart, update and back up the container, check its health, and halt trading fast when you need to.
 
 ## Stopping and restarts
 
@@ -58,11 +58,51 @@ To update:
 
     Followed by the `docker run` command from the [quick start](quick-start.md#4-start-it).
 
+## Back up and restore { #back-up-and-restore }
+
+Everything the container keeps is in the project folder: `data` (the Wine prefix, MetaTrader with its saved logins, charts and history, the TLS certificate), `ea`, `secrets` and `compose.yaml`. Stop the container first, so MetaTrader saves its state and the files don't change while they're archived.
+
+=== "Compose"
+
+    ```sh
+    cd metatrader-docker
+    docker compose stop
+    sudo tar --numeric-owner -czf ../metatrader-docker-$(date +%F).tar.gz data ea secrets compose.yaml
+    docker compose start
+    ```
+
+=== "docker run"
+
+    ```sh
+    cd metatrader-docker
+    docker stop metatrader-docker
+    sudo tar --numeric-owner -czf ../metatrader-docker-$(date +%F).tar.gz data ea secrets
+    docker start metatrader-docker
+    ```
+
+- **Why `sudo` and `--numeric-owner`:** a few files in `data` belong to root, and the archive must keep each file's owner as a number, so it restores the same way on a server with other user names.
+- **Size:** about 1.3 GB after the first install. Price history adds more: an account used for a month can reach 4 GB.
+- **The archive is sensitive:** it holds the desktop password and MetaTrader's saved broker logins. Keep it readable by root only (`sudo chmod 600`), and encrypted wherever you store it off the server.
+
+To restore, on this server or a new one with Docker:
+
+```sh
+mkdir metatrader-docker && cd metatrader-docker
+sudo tar --numeric-owner -xpzf ../metatrader-docker-2026-11-29.tar.gz
+docker compose up -d
+```
+
+With `docker run`, run the command from the [quick start](quick-start.md#4-start-it) in the restored folder instead of `docker compose up -d`.
+
+- MetaTrader starts without installing anything, still logged in, with the same certificate, so browsers that trust it keep trusting it.
+- If your user's UID or GID on the new server isn't `1000`, set `PUID` and `PGID` as in the [quick start](quick-start.md#1-create-the-folders).
+- **Moving to a new server:** stop the old container for good before starting the restored one. Two containers logged in to one account run the same EAs twice, so every trade is placed twice.
+
 ## Updates inside the container
 
 Two internal components update independently of the Docker image:
 
 - **MetaTrader LiveUpdate:**
     - When *Welcome to LiveUpdate* indicates updates are ready, restart at a convenient time. LiveUpdate cannot be disabled in MetaTrader.
-    - Always maintain backups of `/config` to protect against upstream regressions.
+    - Keep a recent [backup](#back-up-and-restore) to protect against upstream regressions.
 - **Microsoft Edge WebView2:** Edge Update runs in the background and applies runtime updates automatically.
