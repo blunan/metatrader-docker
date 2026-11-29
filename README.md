@@ -56,7 +56,7 @@ Keep the password in your password manager (`sudo cat secrets/password` to view)
 # MetaTrader in Docker: MetaTrader in your browser, one container for one trading account.
 services:
   metatrader-docker:
-    image: ghcr.io/blunan/metatrader-docker:latest    # or pinned date tag e.g. :20261019.1
+    image: ghcr.io/blunan/metatrader-docker:latest    # or a fixed build, e.g. :2026.11.0
     container_name: metatrader-docker
     restart: unless-stopped
     stop_grace_period: 30s                     # allow MetaTrader to persist state cleanly
