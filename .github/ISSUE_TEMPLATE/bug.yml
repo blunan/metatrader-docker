@@ -37,10 +37,10 @@ body:
       description: The `[mt]` and `[mt-stop]` lines around the problem, or `data/log/mt/run-terminal.log`.
       render: text
   - type: input
-    id: metatrader
+    id: versions
     attributes:
-      label: MetaTrader build
-      description: From **Help** > **About** in MetaTrader, if it starts.
+      label: Versions
+      description: The last `[mt] versions:` line from `docker compose logs`, with MetaTrader's build and the Wine and WebView2 versions, or "none" if MetaTrader never started.
   - type: input
     id: host
     attributes:

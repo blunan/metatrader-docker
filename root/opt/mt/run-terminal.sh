@@ -133,6 +133,18 @@ webview2_version() {
   basename "$(dirname "${exes[0]}")"
 }
 
+# versions: one line for bug reports. LiveUpdate changes MetaTrader's build between starts.
+versions() {
+  local mt wine_version line
+  mt="$(/usr/bin/python3 -I /opt/mt/file-version.py "$mt_dir/terminal64.exe" 2> /dev/null)" || mt=unknown
+  wine_version="$(wine --version 2> /dev/null)" || wine_version=unknown
+  line="MetaTrader 5 build ${mt##*.}, Wine ${wine_version#wine-}, WebView2 $(webview2_version || echo unknown)"
+  if [[ "${MT_PYTHON:-}" == true ]]; then
+    line+=", Python $(cat "$WINEPREFIX/.python-installed" 2> /dev/null || echo unknown)"
+  fi
+  printf '%s\n' "$line"
+}
+
 # python_current: checks whether installed Python is at least $python_version.
 python_current() {
   local installed
@@ -381,6 +393,7 @@ elif [[ -n "$notice_pid" ]]; then
   ) &
   notice_pid=
 fi
+log "versions: $(versions)"
 log "starting MetaTrader"
 rm -f "$WINEPREFIX/.installing"
 exec wine "$mt_dir/terminal64.exe" /portable

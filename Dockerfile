@@ -131,9 +131,11 @@ EOF
 
 COPY root/ /
 
-# Validate GTK 3 availability and syntax for notice.py.
+# Validate GTK 3 availability, and the syntax of notice.py and file-version.py.
 RUN /usr/bin/python3 -I -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' && \
-    /usr/bin/python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' /opt/mt/notice.py
+    for f in /opt/mt/notice.py /opt/mt/file-version.py; do \
+      /usr/bin/python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" || exit 1; \
+    done
 
 # Verify pinned root CAs:
 # - WebView2: Microsoft Root CA 2011 (signing) & 2010 (timestamps)
