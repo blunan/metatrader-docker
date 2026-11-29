@@ -301,7 +301,6 @@ refused "T10: another SELKIES_UNIX_SOCKET" "SELKIES_UNIX_SOCKET must stay" "${wi
 refused "T10: SELKIES_ENABLE_BASIC_AUTH=true" "SELKIES_ENABLE_BASIC_AUTH=true" "${with_password[@]}" -e SELKIES_ENABLE_BASIC_AUTH=true
 refused "T10: the Docker socket mounted" "Docker socket is mounted" "${with_password[@]}" -v "$tmp/docker.sock:/var/run/docker.sock:ro"
 refused "T10: SYS_ADMIN (privileged)" "CAP_SYS_ADMIN" "${with_password[@]}" --cap-add SYS_ADMIN
-refused "T10: only TLS_CERT_FILE (deprecated)" "only one of TLS_CERT_FILE" "${with_password[@]}" -e TLS_CERT_FILE=/config/ssl/cert.pem
 refused "T10: a certificate and a key that don't belong together" "don't belong together" "${with_password[@]}" \
   -v "$tmp/tls.crt:/config/ssl/cert.pem:ro" -v "$tmp/other.key:/config/ssl/cert.key:ro"
 refused "T10: a certificate without its key" "cert.pem and cert.key must both be there" "${with_password[@]}" \
@@ -577,10 +576,10 @@ if ready plain; then
   check "T3: nothing on port 3000 with CUSTOM_PORT=3000" 000 "$(code "http://$run-plain:3000/")"
   check_true "CUSTOM_PORT is warned about" logged plain "CUSTOM_PORT is set, but there is no plain HTTP"
   check_true "PASSWORD given directly is warned about" logged plain "PASSWORD is set directly"
-  check "FILE_MANAGER_PATH (deprecated) is still honoured" "FILE_MANAGER_PATH=/config/uploads" \
-    "$(selkies_env plain '^FILE_MANAGER_PATH=')"
-  check_true "FILE_MANAGER_PATH is warned about, with its removal date" logged plain \
-    "FILE_MANAGER_PATH is deprecated, and images from 2026-12-22 on ignore it"
+  check_true "FILE_MANAGER_PATH (removed) is ignored" \
+    test "$(selkies_env plain '^FILE_MANAGER_PATH=')" != "FILE_MANAGER_PATH=/config/uploads"
+  check_true "FILE_MANAGER_PATH is warned about" logged plain \
+    "FILE_MANAGER_PATH is no longer read (removed in 2.0.0)"
   check "the login works with PASSWORD" 200 "$(code -u "$user:$password" "https://$run-plain:3001/")"
 fi
 docker rm -f "$run-plain" > /dev/null
@@ -605,14 +604,16 @@ if ready tls; then
 fi
 docker rm -f "$run-tls" > /dev/null
 
-echo "TLS_CERT_FILE and TLS_KEY_FILE, deprecated (T9)"
+echo "TLS_CERT_FILE and TLS_KEY_FILE, removed (T9)"
 start "$net" tls-env "${with_password[@]}" \
   -v "$tmp/tls.crt:/run/secrets/tls.crt:ro" -v "$tmp/tls.key:/run/secrets/tls.key:ro" \
   -e TLS_CERT_FILE=/run/secrets/tls.crt -e TLS_KEY_FILE=/run/secrets/tls.key
 if ready tls-env; then
-  check_true "T9: the given certificate is served" grep -q 'subject=.*CN *= *mt-access-test' <<< "$(tls tls-env)"
-  check_true "T9: they're warned about, with their removal date" logged tls-env \
-    "TLS_CERT_FILE and TLS_KEY_FILE are deprecated, and images from 2026-12-22 on ignore them"
+  check_true "T9: the given certificate is ignored" grep -q 'subject=.*O *= *metatrader-docker' <<< "$(tls tls-env)"
+  check_true "T9: the log says the container's own is served" logged tls-env \
+    "Certificate: the container's own, in /config/ssl."
+  check_true "T9: they're warned about" logged tls-env \
+    "TLS_CERT_FILE and TLS_KEY_FILE are no longer read (removed in 2.0.0)"
 fi
 docker rm -f "$run-tls-env" > /dev/null
 
