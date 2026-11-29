@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.9](https://github.com/blunan/metatrader-docker/compare/v1.1.8...v1.1.9) (2026-11-28)
+
+
+### Bug Fixes
+
+* name the project MetaTrader in Docker, for search engines and link previews ([#51](https://github.com/blunan/metatrader-docker/issues/51)) ([f373d3a](https://github.com/blunan/metatrader-docker/commit/f373d3a63065579958d0e2d2fe79a61c18ff67e4))
+
 ## [1.1.8](https://github.com/blunan/metatrader-docker/compare/v1.1.7...v1.1.8) (2026-11-27)
 
 
