@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Canary: installs and starts MetaTrader in a fresh container, as a first-time user would.
+# Needs internet access: it downloads WebView2 and MetaTrader from their publishers.
+# It can't log in to a broker, so it covers install, start and restart, not trading.
+#
+# Usage: tests/canary.sh [image]
+#   image  Container image to test (default: metatrader-docker:dev)
+# CANARY_OUT names a folder for the container log and a screenshot (default: a temporary one).
+set -euo pipefail
+
+image="${1:-metatrader-docker:dev}"
+run="mt-canary-$$"
+tmp="$(mktemp -d)"
+out="${CANARY_OUT:-$tmp/out}"
+install_timeout=1200                           # first install: ~5 min normally, retries add more
+stable_s=300                                   # a debugger or crash loop restarts within this
+passes=0
+failures=0
+
+cleanup() {
+  docker rm -f "$run" > /dev/null 2>&1 || true
+  docker volume rm "$run" > /dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+pass() {
+  passes=$((passes + 1))
+  printf '  ok    %s\n' "$1"
+}
+fail() {
+  failures=$((failures + 1))
+  printf '  FAIL  %s\n' "$1"
+}
+mt_log() { docker logs "$run" 2>&1 | grep -a -E '\[mt(-stop)?\] ' || true; }
+count() { mt_log | grep -c -F -- "$1" || true; }
+running() { [[ "$(docker inspect -f '{{.State.Running}}' "$run" 2> /dev/null)" == true ]]; }
+terminal_pid() { docker exec "$run" pgrep -o -f '^[A-Za-z]:\\.*\\terminal64\.exe( |$)' 2> /dev/null || true; }
+
+# until_log <text> <times> <seconds>: waits for <text> to appear <times> times in the log.
+until_log() {
+  local deadline=$((SECONDS + $3))
+  while ((SECONDS < deadline)); do
+    (($(count "$1") >= $2)) && return 0
+    running || return 1
+    (($(count 'REFUSED') == 0)) || return 1
+    sleep 10
+  done
+  return 1
+}
+
+# until_healthy <seconds>: runs the image's own health check until it passes.
+until_healthy() {
+  local deadline=$((SECONDS + $1))
+  while ((SECONDS < deadline)); do
+    docker exec "$run" /opt/mt/healthcheck.sh > /dev/null 2>&1 && return 0
+    sleep 5
+  done
+  return 1
+}
+
+finish() {
+  mkdir -p "$out"
+  docker logs "$run" > "$out/container.log" 2>&1 || true
+  echo
+  echo "Notes from the log (retries and warnings; the canary passes with them):"
+  mt_log | grep -E 'ERROR|WARNING' | sed 's/^/  /' || echo "  none"
+  echo
+  echo "$passes passed, $failures failed. Log: $out/container.log"
+  ((failures == 0)) || { echo "Last 40 log lines:"; tail -n 40 "$out/container.log"; exit 1; }
+}
+
+# A generated password, as a first-time user would set; nothing logs in with it.
+openssl rand -base64 24 > "$tmp/password"
+chmod 0644 "$tmp/password"
+
+echo "Canary on $image"
+# Same hardening and limits as compose.yaml; no published port, since nothing connects.
+docker run -d --name "$run" \
+  --security-opt no-new-privileges:true --cap-drop ALL \
+  --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+  --cap-add SETUID --cap-add SETGID --cap-add KILL \
+  --shm-size 1g --memory 4g --stop-timeout 30 \
+  -v "$tmp/password:/run/secrets/password:ro" -e FILE__PASSWORD=/run/secrets/password \
+  -v "$run:/config" "$image" > /dev/null
+
+started=$SECONDS
+if until_log 'starting MetaTrader' 1 "$install_timeout"; then
+  pass "installed and started MetaTrader in $((SECONDS - started)) s"
+else
+  fail "MetaTrader didn't start within $install_timeout s"
+  finish
+fi
+
+if (($(count 'REFUSED') == 0)); then
+  pass "no installer refused"
+else
+  fail "an installer was refused: $(mt_log | grep -F 'REFUSED' | head -n 1)"
+fi
+for signer in 'O=Microsoft Corporation' 'O=MetaQuotes Ltd'; do
+  if mt_log | grep -F 'signature ok' | grep -q -F "$signer"; then
+    pass "signature checked: $signer"
+  else
+    fail "no signature check passed for $signer"
+  fi
+done
+
+if until_healthy 300; then
+  pass "health check passes"
+else
+  fail "health check: $(docker exec "$run" /opt/mt/healthcheck.sh 2>&1 || true)"
+fi
+
+# The debugger error and crashes end terminal64.exe, and the watchdog starts a new one.
+pid="$(terminal_pid)"
+sleep "$stable_s"
+now="$(terminal_pid)"
+if [[ -n "$pid" && "$now" == "$pid" && "$(count 'starting MetaTrader')" == 1 ]]; then
+  pass "MetaTrader kept running for $stable_s s (pid $pid)"
+else
+  fail "MetaTrader didn't keep running: pid ${pid:-none}, then ${now:-none}; started $(count 'starting MetaTrader') times"
+fi
+
+mkdir -p "$out"
+if docker exec -u abc -e DISPLAY=:1 "$run" /lsiopy/bin/python3 -c \
+  'import sys; from PIL import ImageGrab; ImageGrab.grab(xdisplay=":1").save(sys.stdout.buffer, "PNG")' \
+  > "$out/screenshot.png" 2> /dev/null; then
+  pass "screenshot saved: $out/screenshot.png"
+else
+  fail "screenshot failed"
+fi
+
+# A restart must close MetaTrader cleanly and start it again without installing anything.
+docker restart -t 30 "$run" > /dev/null
+if until_log '[mt-stop] MetaTrader closed in' 1 60; then
+  pass "MetaTrader closed cleanly on restart"
+else
+  fail "MetaTrader didn't close cleanly: $(mt_log | grep -F '[mt-stop]' | tail -n 1)"
+fi
+if until_log 'starting MetaTrader' 2 300 && until_healthy 300; then
+  pass "MetaTrader started again after the restart, and the health check passes"
+else
+  fail "MetaTrader didn't come back after the restart"
+fi
+if [[ "$(count 'creating the Wine prefix')" == 1 && "$(count 'install done in')" == 1 ]]; then
+  pass "the restart kept the Wine prefix and installed nothing"
+else
+  fail "the restart installed again"
+fi
+
+finish

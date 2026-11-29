@@ -1,6 +1,7 @@
 # 📈 MetaTrader in Docker
 
 [![Image build](https://img.shields.io/github/actions/workflow/status/blunan/metatrader-docker/image.yml?branch=main&label=image%20build)](https://github.com/blunan/metatrader-docker/actions/workflows/image.yml)
+[![Canary](https://img.shields.io/github/actions/workflow/status/blunan/metatrader-docker/canary.yml?branch=main&label=canary)](https://github.com/blunan/metatrader-docker/actions/workflows/canary.yml)
 [![Version](https://img.shields.io/github/v/release/blunan/metatrader-docker?label=version)](https://github.com/blunan/metatrader-docker/releases/latest)
 [![Docs](https://img.shields.io/badge/docs-metatrader--docker.blunan.com-526CFE?logo=materialformkdocs&logoColor=white)](https://metatrader-docker.blunan.com/)
 [![License](https://img.shields.io/github/license/blunan/metatrader-docker)](https://github.com/blunan/metatrader-docker/blob/main/LICENSE)
