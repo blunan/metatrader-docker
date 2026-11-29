@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Renovate configuration for base image digests, Wine, Windows Python, workflow actions, and tooling. Groups updates on the first Thursday of the month and assigns manual-test labels to Wine and Python PRs.",
+  "description": "Renovate configuration for base image digests, Wine, Windows Python, workflow actions, and tooling. Groups updates on the first Thursday of the month and labels base image, Wine and Python PRs manual-test, which runs the canary on them.",
   "extends": [
     "config:recommended",
     ":configMigration"
@@ -17,9 +17,9 @@
   "ignoreDeps": ["ghcr.io/blunan/metatrader-docker"],
   "packageRules": [
     {
-      "description": "Base image digest updates from GHCR; gated by review and CI.",
+      "description": "Base image digest updates from GHCR; gated by review, CI and the canary.",
       "matchDatasources": ["docker"],
-      "addLabels": ["docker"],
+      "addLabels": ["docker", "manual-test"],
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
@@ -45,7 +45,7 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional",
       "addLabels": ["manual-test", "wine"],
       "prBodyNotes": [
-        "CI does not install MetaTrader; verify locally before merging: run with tests/compose.dev.yaml, verify signatures, ensure healthy status, and test login persistence across restarts."
+        "The canary installs and starts MetaTrader on this PR. It can't log in, so before merging, check on tests/compose.dev.yaml that a saved login survives a restart."
       ]
     },
     {
@@ -56,7 +56,7 @@
       "groupName": "Windows Python",
       "addLabels": ["manual-test", "windows-python"],
       "prBodyNotes": [
-        "CI does not install Python; verify locally before merging: start with tests/compose.dev.yaml and MT_PYTHON=true on an existing dev/data directory, check signature verification and healthcheck, and run tests/python.sh."
+        "The canary doesn't install Python; verify locally before merging: start with tests/compose.dev.yaml and MT_PYTHON=true on an existing dev/data directory, check signature verification and healthcheck, and run tests/python.sh."
       ]
     },
     {
@@ -65,7 +65,7 @@
       "groupName": "Windows Python",
       "addLabels": ["manual-test", "windows-python"],
       "prBodyNotes": [
-        "CI does not install Python packages; verify locally before merging: test with tests/compose.dev.yaml and MT_PYTHON=true, confirm step 4 installation in logs, and run tests/python.sh."
+        "The canary doesn't install Python packages; verify locally before merging: test with tests/compose.dev.yaml and MT_PYTHON=true, confirm step 4 installation in logs, and run tests/python.sh."
       ]
     },
     {

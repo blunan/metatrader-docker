@@ -29,6 +29,7 @@ tests/access.sh
     Prefix with `MT_PYTHON=true` to provision Python.
 
 - `tests/python.sh`: Verifies Python IPC connection and port isolation against a running container logged into an account.
+- `tests/canary.sh`: Installs and starts MetaTrader in a fresh container, as a first-time user would: both installer signatures, the health check, 5 minutes without a restart, a screenshot, and a clean restart. Needs internet access and takes about 15 minutes; it can't log in, so it doesn't cover trading. Set `CANARY_OUT` to keep the log and screenshot.
 - `shellcheck`: Lints every shell script, as CI does, in a throwaway container:
 
     ```sh
@@ -48,7 +49,9 @@ tests/access.sh
 
 On `main`, the workflow pushes the verified image, signs the digest with Cosign, and tags it `latest`, a month tag, a build tag and `sha-<commit>` (see [Security and verification](verify.md)).
 
-Renovate batches dependency updates into scheduled pull requests (Actions/runners, Wine, Windows Python/packages, and minor/patch bumps). Wine and Python PRs carry the `manual-test` label for verification prior to merging because CI does not run full GUI installations. Dependencies (`MetaTrader5`, `numpy`) are pinned with SHA-256 hashes in `root/opt/mt/python-requirements.txt`.
+`.github/workflows/canary.yml` runs `tests/canary.sh` every Monday at 10:00 Mexico City time (16:00 UTC), on pull requests labeled `manual-test`, and on changes to the canary. It isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge; its log and screenshot are kept as a run artifact for 30 days.
+
+Renovate batches dependency updates into scheduled pull requests (Actions/runners, Wine, Windows Python/packages, and minor/patch bumps). Base image, Wine and Python PRs carry the `manual-test` label, which runs the canary on them. The canary can't log in or install Python, so those PRs still get a check on the development container before merging. Dependencies (`MetaTrader5`, `numpy`) are pinned with SHA-256 hashes in `root/opt/mt/python-requirements.txt`.
 
 Versions come from `.github/workflows/release.yml`, which runs [release-please](https://github.com/googleapis/release-please) on every `main` push. Pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/), and since `main` takes squash merges only, each title becomes the commit release-please reads:
 

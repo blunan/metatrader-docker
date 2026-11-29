@@ -27,9 +27,10 @@
 - `tests/`
   - `access.sh`: access and security integration tests.
   - `python.sh`: Python integration tests.
+  - `canary.sh`: installs and starts MetaTrader in a fresh container (needs internet).
   - `compose.dev.yaml`: overlay for a development container (project `mt-dev`, port 3201).
 - `docs/`, `overrides/`, `mkdocs.yml`: documentation site (Material for MkDocs); `overrides/` adds its search and link-preview metadata.
-- `.github/workflows/`: `image.yml` (image CI), `docs.yml` (documentation), `release.yml` (release-please).
+- `.github/workflows/`: `image.yml` (image CI), `canary.yml` (weekly MetaTrader install), `docs.yml` (documentation), `release.yml` (release-please).
 - `renovate.json`: dependency update policy.
 - `release-please-config.json`, `.release-please-manifest.json`, `CHANGELOG.md`: release automation; see [Versions and releases](#versions-and-releases).
 - `.dockerignore`, `.trivyignore.yaml`: build context exclusions and documented vulnerability exceptions.
@@ -65,6 +66,12 @@ docker compose -f compose.yaml -f tests/compose.dev.yaml build
 MT_PYTHON=true docker compose -f compose.yaml -f tests/compose.dev.yaml up -d
 tests/python.sh
 docker compose -f compose.yaml -f tests/compose.dev.yaml down   # data stays in ./dev/
+```
+
+The canary installs and starts MetaTrader in a fresh container, as a first-time user would: signature checks, health, 5 minutes without a restart (the debugger error ends MetaTrader), a screenshot, and a clean restart. It needs internet access and takes about 15 minutes; it can't log in, so it doesn't cover trading. `CANARY_OUT` keeps the log and screenshot:
+
+```sh
+CANARY_OUT=./canary-out tests/canary.sh
 ```
 
 ShellCheck on all tracked shell scripts:
@@ -103,7 +110,7 @@ Testing is mandatory for behavior-changing modifications. Run what the change to
 - **Shell scripts:** run ShellCheck on all tracked shell scripts.
 - **Security behavior:** add or update regression tests (see [Security regression tests](#security-regression-tests)).
 - **Python integration:** run `tests/python.sh`.
-- **MetaTrader execution, Wine, desktop initialization, or Python integration:** perform additional runtime validation whenever practical. Do not treat a successful Docker build as proof that MetaTrader works correctly.
+- **MetaTrader execution, Wine, desktop initialization, or Python integration:** run `tests/canary.sh`, and perform additional runtime validation whenever practical. Do not treat a successful Docker build as proof that MetaTrader works correctly.
 - **Documentation:** run `mkdocs build --strict`.
 
 Never claim tests passed, or runtime validation succeeded, unless they were actually executed. Report any tests that could not be executed.
@@ -276,6 +283,8 @@ Do not assume host Python and Wine Python share the same packages or runtime env
 5. Secret scanning.
 6. Image publication to GHCR.
 7. Cosign keyless image signing.
+
+`.github/workflows/canary.yml` runs `tests/canary.sh` weekly, on PRs labeled `manual-test` and on changes to the canary. It builds from the checkout, never from GHCR, and isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge.
 
 The documentation workflow independently validates documentation. Releases are described in [Versions and releases](#versions-and-releases).
 
