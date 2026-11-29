@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in the image doesn't work as the documentation says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the [troubleshooting page](https://metatrader-docker.blunan.com/troubleshooting/) and existing issues first.
+        Never paste passwords, broker logins, account numbers or files from `/config`: replace them with `***`.
+        A security weakness goes to a [private report](https://github.com/blunan/metatrader-docker/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: tag
+    attributes:
+      label: Image tag
+      description: The tag in your `compose.yaml`, such as `latest` or `2026.11.0`.
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Startup summary
+      description: The `[mt-access]` lines from `docker compose logs`, which list your settings without secrets.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Other logs
+      description: The `[mt]` and `[mt-stop]` lines around the problem, or `data/log/mt/run-terminal.log`.
+      render: text
+  - type: input
+    id: metatrader
+    attributes:
+      label: MetaTrader build
+      description: From **Help** > **About** in MetaTrader, if it starts.
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: The server's OS, and the Docker version from `docker version`.
+    validations:
+      required: true

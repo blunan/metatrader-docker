@@ -26,6 +26,39 @@ Find the logs, fix common failures, and recognize startup messages you can ignor
 - **Web page loads but desktop stream fails behind reverse proxy:** The proxy likely rewrote or dropped the `Host` header, triggering WebSocket origin rejection (see [What every proxy needs](access.md#what-every-proxy-needs)).
 - **Verbose Wine debug output:** Configure `WINEDEBUG` (see [Wine's own settings](settings.md#wines-own)).
 
+## Messages from MetaTrader
+
+What MetaTrader, MetaEditor and the `MetaTrader5` package say when something's wrong, and what to do.
+
+### A debugger has been found running in your system
+
+MetaTrader's anti-debugging check misreads Wine when the Wine prefix reports an older Windows version ([WineHQ bug 58043](https://bugs.winehq.org/show_bug.cgi?id=58043)). Prefixes this image creates report Windows 11, so you see this only with a prefix made elsewhere, such as one brought from another setup. Switch it to Windows 11 and restart:
+
+```sh
+docker exec -u abc metatrader-docker wine reg add 'HKCU\Software\Wine' /v Version /t REG_SZ /d win11 /f
+docker compose restart
+```
+
+### Unstable and unsupported Wine, please upgrade to Wine 10.0 or later
+
+MetaTrader refuses old Wine releases. The image ships a current WineHQ staging release, so this means the image is old: [update it](operations.md#updating-the-image).
+
+### IPC timeout (-10005)
+
+`MetaTrader5.initialize()` waits for a terminal that's logged in. Log in to your account in MetaTrader first (see [Python](using.md#python)).
+
+### Accounts deleted due security reason
+
+MetaTrader rewrites its saved logins when it closes, and under Wine a close that's cut short leaves them unreadable. The container keeps a copy during a normal stop, so this follows a stop that didn't wait: `docker kill`, a `stop_grace_period` under 30s, or the container hitting its memory limit. Log in again with *Save password* checked, and keep `stop_grace_period: 30s`.
+
+### Market, Signals or Help stay blank
+
+These panes run in Microsoft Edge WebView2, the first thing stopped when the container reaches its memory limit (the log says `[mt-edge-oom]`). Close the pane and open it again. If it happens often, raise `mem_limit` to `6g` (see [HTML panes and memory](using.md#html-panes-and-memory)).
+
+### The MQL5 community login or the Market doesn't load
+
+Both need WebView2, which the first start installs: its log line reads `step 2 of 3 done in ... s: WebView2 <version>` (`of 4` with `MT_PYTHON=true`). Behind a firewall, allow the MQL5 and Edge endpoints in [What the container connects to](verify.md#what-the-container-connects-to).
+
 ## Harmless startup messages
 
 Normal base image initialization messages:

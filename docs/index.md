@@ -29,11 +29,11 @@ Follow the [quick start](quick-start.md) to begin.
 ## What isn't supported
 
 - **ARM architecture:** MetaTrader 5 is a 64-bit x86 Windows binary; amd64 only.
-- **VNC:** The desktop streams via WebSockets to browsers only.
-- **Microphone and webcam:** Disabled by default.
-- **Remote Python bridge:** `MT_PYTHON=true` provides Python and `MetaTrader5` locally inside the container (on charts or via `docker exec`), but does not expose an external network API.
+- **VNC:** The desktop streams over WebSockets to browsers only, inside the same HTTPS and password as the page, so there's one way in to protect.
+- **Microphone and webcam:** Disabled by default. MetaTrader doesn't use them, and they'd hand your browser's devices to the desktop.
+- **Remote Python bridge:** `MT_PYTHON=true` provides Python and `MetaTrader5` inside the container (on charts or via `docker exec`), with no network API. The common RPyC servers, such as mt5linux's, run any code a client sends (see [What the defaults protect against](verify.md#what-the-defaults-protect-against)).
 - **`init: true` / `--init`:** The container requires its built-in s6 supervisor as process 1.
-- **.NET-dependent EAs:** Wine Mono is not included.
+- **.NET-dependent EAs:** Wine Mono is not included. Few EAs need it, and it has no publisher signature to verify, as the other downloads do.
 - **Wayland / WebRTC:** The desktop runs X11 and WebSockets; alternative modes are refused at startup.
 
 ## License
