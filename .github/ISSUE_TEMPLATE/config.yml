@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help
+    url: https://github.com/blunan/metatrader-docker/discussions/categories/q-a
+    about: Setup questions, reverse proxies, EAs and anything else that isn't a bug.
+  - name: Security weakness
+    url: https://github.com/blunan/metatrader-docker/security/advisories/new
+    about: Report it privately, not as an issue.

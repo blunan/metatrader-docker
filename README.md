@@ -108,11 +108,11 @@ Browse to `https://localhost:3001` and accept the self-signed certificate (see g
 | :--- | :--- |
 | 🚀 [Quick start](https://metatrader-docker.blunan.com/quick-start/) | Complete setup guide, `docker run` flags, and local certificate trust |
 | 🌍 [Access and reverse proxy](https://metatrader-docker.blunan.com/access/) | SSH tunnel, VPN, Tailscale, Caddy, nginx, Traefik, cloudflared, custom certificates, and host networking |
-| ⚙️ [Folders and settings](https://metatrader-docker.blunan.com/settings/) | Volume mounts, backups, environment variables, validation rules, and warnings |
+| ⚙️ [Folders and settings](https://metatrader-docker.blunan.com/settings/) | Volume mounts, several accounts, backups, environment variables, validation rules, and warnings |
 | 🖱️ [Using MetaTrader](https://metatrader-docker.blunan.com/using/) | Clipboard, audio, shortcuts, MetaEditor, HTML panes, memory sizing, and Python scripting |
 | 🔄 [Operations and updates](https://metatrader-docker.blunan.com/operations/) | Graceful shutdown, restarts, health check, image tags, updates, and LiveUpdate |
-| 🩺 [Troubleshooting](https://metatrader-docker.blunan.com/troubleshooting/) | Log locations, common installation failures, and benign startup warnings |
-| 🔏 [Security and verification](https://metatrader-docker.blunan.com/verify/) | Image digest pinning, Cosign verification, outbound traffic, and AI-agent servers |
+| 🩺 [Troubleshooting](https://metatrader-docker.blunan.com/troubleshooting/) | Log locations, common failures, MetaTrader's error messages, and benign startup warnings |
+| 🔏 [Security and verification](https://metatrader-docker.blunan.com/verify/) | What the defaults protect against, image digest pinning, Cosign verification, outbound traffic, and AI-agent servers |
 | 🛠️ [Build it yourself](https://metatrader-docker.blunan.com/building/) | Docker builds, test suite, CI workflows, and documentation preview |
 
 ## 🤝 Contributing

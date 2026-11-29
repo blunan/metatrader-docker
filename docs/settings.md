@@ -29,6 +29,20 @@ File-based configuration (custom EAs, scripts, TLS certificates) is managed via 
 - New files appear in MetaTrader's Navigator after clicking *Refresh*.
 - When [file transfers](#the-main-settings) are enabled, browser uploads land in `Experts` (or MetaTrader's native `Experts` directory if unmounted).
 
+### Several accounts
+
+One container runs one trading account. For another, repeat the [quick start](quick-start.md) in a folder of its own, and give its `compose.yaml` its own container name and host port:
+
+```yaml
+    container_name: metatrader-docker-2
+    ports:
+      - "127.0.0.1:3002:3001"
+```
+
+- Each folder keeps its own `data`, `ea` and `secrets`, so each account has its own logins and desktop password.
+- Never point two containers at one `data` folder: two terminals on one Wine prefix corrupt it.
+- `mem_limit` applies to each container: size the server for all of them.
+
 ## The main settings
 
 | Setting | Default | Description |

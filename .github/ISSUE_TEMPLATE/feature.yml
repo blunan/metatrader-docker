@@ -1,0 +1,21 @@
+name: Feature request
+description: Something the image should do that it doesn't.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The problem, in terms of your trading or your setup, before any solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help
+      description: How you'd like it to work. Other projects that do it are useful to mention.
+  - type: textarea
+    id: security
+    attributes:
+      label: Security
+      description: Anything it would open, store or expose, such as a port, a password or access to the host. "Nothing" is a fine answer.
