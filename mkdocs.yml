@@ -5,7 +5,7 @@ site_url: https://metatrader-docker.blunan.com/
 repo_url: https://github.com/blunan/metatrader-docker
 repo_name: blunan/metatrader-docker
 edit_uri: ""
-copyright: Copyright &copy; 2026 Brayan Luna &middot; GPL-3.0
+copyright: Copyright &copy; 2026 Brayan Luna &middot; MIT
 exclude_docs: |
   requirements.*
 

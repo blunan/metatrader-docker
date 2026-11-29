@@ -36,8 +36,6 @@ Follow the [quick start](quick-start.md) to begin.
 
 ## License
 
-Copyright (C) 2026 Brayan Luna
+Copyright (c) 2026 Brayan Luna. Released under the [MIT License](https://github.com/blunan/metatrader-docker/blob/main/LICENSE); versions up to 1.1.9 were released under GPL-3.0.
 
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3. It is distributed in the hope it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](https://github.com/blunan/metatrader-docker/blob/main/LICENSE) for the full text.
-
-Built on [linuxserver.io's](https://www.linuxserver.io/) Selkies base image (GPL-3.0). During initial setup, the container downloads MetaTrader 5 and Edge WebView2 Runtime from their respective publishers (and Python / packages if `MT_PYTHON=true`). These components are subject to their own license terms. Not affiliated with or endorsed by MetaQuotes or Microsoft.
+The image is built on [linuxserver.io's](https://www.linuxserver.io/) Selkies base image (GPL-3.0) and includes Wine (LGPL) and Debian packages, each under its own license; the image's [SBOM](verify.md#sbom-and-build-provenance) lists them. During initial setup, the container downloads MetaTrader 5 and Edge WebView2 Runtime from their publishers (and Python and its packages if `MT_PYTHON=true`), which are subject to their own license terms. Not affiliated with or endorsed by MetaQuotes or Microsoft.
