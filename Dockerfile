@@ -95,7 +95,6 @@ EOF
 # - Isolate sockets for host networking (group mtsock; drop Xvfb abstract socket).
 # - Clean up stale healthcheck socket on nginx start.
 # - Exclude threads from desktop shutdown signal waiting to prevent a 5s delay.
-# - Remove upstream donation banner from startup log.
 # - Defer upload directory creation to init-mt-access.
 RUN <<'EOF'
 #!/bin/bash
@@ -123,13 +122,6 @@ run=/etc/s6-overlay/s6-rc.d/svc-de/finish
 test "$(grep -c -F 'pstree -p "$PARENT_PID"' "$run")" -eq 1
 sed -i 's/pstree -p "\$PARENT_PID"/pstree -p -T "$PARENT_PID"/' "$run"
 test "$(grep -c -F 'pstree -p -T "$PARENT_PID"' "$run")" -eq 1
-
-run=/etc/s6-overlay/s6-rc.d/init-adduser/run
-test "$(grep -c -x 'To support LSIO projects visit:' "$run")" -eq 1
-test "$(grep -c -x 'https://www.linuxserver.io/donate/' "$run")" -eq 1
-sed -i '/^To support LSIO projects visit:$/,/^$/d' "$run"
-test "$(grep -c -F 'linuxserver.io/donate' "$run")" -eq 0
-test "$(grep -c -x 'GID/UID' "$run")" -eq 1
 
 run=/etc/s6-overlay/s6-rc.d/init-nginx/run
 test "$(grep -c -x -F 's6-setuidgid abc mkdir -p ${FILE_MANAGER_PATH}' "$run")" -eq 1
