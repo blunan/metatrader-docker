@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/blunan/metatrader-docker/compare/v2.0.0...v2.1.0) (2026-11-29)
+
+
+### Features
+
+* log MetaTrader's build and the Wine and WebView2 versions at each start ([#62](https://github.com/blunan/metatrader-docker/issues/62)) ([9025f04](https://github.com/blunan/metatrader-docker/commit/9025f04f96b826fbe19b81d8e933f7672e4b8411))
+
 ## [2.0.0](https://github.com/blunan/metatrader-docker/compare/v1.1.9...v2.0.0) (2026-11-29)
 
 
