@@ -130,10 +130,9 @@ if [[ -d /mql5 ]] && s6-setuidgid abc mkdir -p /mql5/Experts 2> /dev/null &&
   s6-setuidgid abc test -w /mql5/Experts; then
   files=/mql5/Experts
 fi
-# Deprecated: remove on or after 2026-12-22.
+# Removed in 2.0.0. A warning, not a refusal, so an old compose file keeps trading.
 if [[ -n "${FILE_MANAGER_PATH:-}" ]]; then
-  warn "FILE_MANAGER_PATH is deprecated, and images from 2026-12-22 on ignore it. Uploads then land in the EA folder's Experts when /mql5 is mounted and writable, otherwise in MetaTrader's own: here, $files."
-  files="$FILE_MANAGER_PATH"
+  warn "FILE_MANAGER_PATH is no longer read (removed in 2.0.0). Uploads land in the EA folder's Experts when /mql5 is mounted and writable, otherwise in MetaTrader's own: here, $files."
 fi
 if ! s6-setuidgid abc mkdir -p "$files" 2> /dev/null; then
   warn "the desktop's user can't create $files, so uploads there will fail."
@@ -186,24 +185,11 @@ fi
 ## Validate TLS certificate and private key in /config/ssl.
 cert=/config/ssl/cert.pem
 key=/config/ssl/cert.key
-# Deprecated: remove on or after 2026-12-22.
+# Removed in 2.0.0. A warning, not a refusal, so an old compose file keeps trading.
 if [[ -n "${TLS_CERT_FILE:-}" || -n "${TLS_KEY_FILE:-}" ]]; then
-  warn "TLS_CERT_FILE and TLS_KEY_FILE are deprecated, and images from 2026-12-22 on ignore them. Mount your certificate and key at $cert and $key instead."
-  if [[ -z "${TLS_CERT_FILE:-}" || -z "${TLS_KEY_FILE:-}" ]]; then
-    refuse "only one of TLS_CERT_FILE and TLS_KEY_FILE is set. Set both, or neither."
-  fi
-  for file in "$TLS_CERT_FILE" "$TLS_KEY_FILE"; do
-    if [[ ! "$file" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
-      refuse "TLS_CERT_FILE and TLS_KEY_FILE must be plain absolute paths." "$file"
-    fi
-    if [[ ! -f "$file" || ! -s "$file" ]]; then
-      refuse "the certificate or key file can't be read." "$file"
-    fi
-  done
-  cert="$TLS_CERT_FILE"
-  key="$TLS_KEY_FILE"
-  cert_source="TLS_CERT_FILE (deprecated)"
-elif [[ ! -f "$cert" || ! -f "$key" ]]; then
+  warn "TLS_CERT_FILE and TLS_KEY_FILE are no longer read (removed in 2.0.0). Mount your certificate and key at $cert and $key instead."
+fi
+if [[ ! -f "$cert" || ! -f "$key" ]]; then
   refuse "no certificate in /config/ssl: cert.pem and cert.key must both be there." \
     "To serve your own, mount both files, or neither."
 fi
@@ -217,15 +203,13 @@ fi
 if [[ "$cert_public" != "$key_public" ]]; then
   refuse "the certificate and the key don't belong together." "$cert" "$key"
 fi
-if [[ -z "${cert_source:-}" ]]; then
-  cert_ids="$(openssl x509 -in "$cert" -noout -subject -issuer)"
-  if [[ "$cert_ids" == $'subject=O=metatrader-docker, CN=localhost\nissuer=O=metatrader-docker, CN=localhost' ||
-    "$cert_ids" == $'subject=O=meta-trade-browser, CN=localhost\nissuer=O=meta-trade-browser, CN=localhost' ||
-    "$cert_ids" == $'subject=O=mt-browser, CN=localhost\nissuer=O=mt-browser, CN=localhost' ]]; then
-    cert_source="the container's own, in /config/ssl"
-  else
-    cert_source="yours, in /config/ssl"
-  fi
+cert_ids="$(openssl x509 -in "$cert" -noout -subject -issuer)"
+if [[ "$cert_ids" == $'subject=O=metatrader-docker, CN=localhost\nissuer=O=metatrader-docker, CN=localhost' ||
+  "$cert_ids" == $'subject=O=meta-trade-browser, CN=localhost\nissuer=O=meta-trade-browser, CN=localhost' ||
+  "$cert_ids" == $'subject=O=mt-browser, CN=localhost\nissuer=O=mt-browser, CN=localhost' ]]; then
+  cert_source="the container's own, in /config/ssl"
+else
+  cert_source="yours, in /config/ssl"
 fi
 
 ## Enforce security boundaries and disallow unsafe settings.

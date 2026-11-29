@@ -78,14 +78,14 @@ Unfiltered environment variables (e.g. `SELKIES_ENCODER`, `LC_ALL`) pass through
 
 The following base settings have no effect due to customized web server routing: `CUSTOM_PORT`, `CUSTOM_WS_PORT`, `DISABLE_IPV6`.
 
-## Deprecated
+## Removed
 
-Retained for backwards compatibility (ignored in images built on/after 2026-12-22):
+Images from 2.0.0 on no longer read these settings. If one is set, the container warns at startup and carries on without it:
 
-| Setting | Migration |
+| Setting | Instead |
 |---|---|
-| `TLS_CERT_FILE`, `TLS_KEY_FILE` | Mount files to `/config/ssl/cert.pem` and `cert.key` (see [Your own certificate](access.md#your-own-certificate)). |
-| `FILE_MANAGER_PATH` | Managed automatically via `SELKIES_FILE_TRANSFERS` and `/mql5/Experts`. |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | Mount the files at `/config/ssl/cert.pem` and `cert.key` (see [Your own certificate](access.md#your-own-certificate)). |
+| `FILE_MANAGER_PATH` | Uploads follow `SELKIES_FILE_TRANSFERS`, into `/mql5/Experts` when it's mounted and writable. |
 
 ## Refused
 
@@ -111,4 +111,4 @@ Logged as `[mt-access] WARNING:` during startup:
 - `no-new-privileges` disabled.
 - `/config` world-readable on host.
 - Host networking enabled, or `MT_AI_AGENTS=true` combined with host networking.
-- Deprecated environment variables.
+- [Removed](#removed) settings that are still set.
