@@ -14,6 +14,7 @@ tmp="$(mktemp -d)"
 out="${CANARY_OUT:-$tmp/out}"
 install_timeout=1200                           # first install: ~5 min normally, retries add more
 stable_s=300                                   # a debugger or crash loop restarts within this
+max_errors=5                                   # install retries (every 60 s) before giving up
 passes=0
 failures=0
 
@@ -44,6 +45,7 @@ until_log() {
     (($(count "$1") >= $2)) && return 0
     running || return 1
     (($(count 'REFUSED') == 0)) || return 1
+    (($(count '[mt] ERROR:') < max_errors)) || return 1
     sleep 10
   done
   return 1
@@ -88,7 +90,7 @@ started=$SECONDS
 if until_log 'starting MetaTrader' 1 "$install_timeout"; then
   pass "installed and started MetaTrader in $((SECONDS - started)) s"
 else
-  fail "MetaTrader didn't start within $install_timeout s"
+  fail "MetaTrader didn't start: $(mt_log | grep -F -e 'REFUSED' -e '[mt] ERROR:' | tail -n 1 || echo "not within $install_timeout s")"
   finish
 fi
 
