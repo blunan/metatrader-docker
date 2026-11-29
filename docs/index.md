@@ -6,6 +6,8 @@ description: Run MetaTrader 5, MetaEditor, Expert Advisors and Strategy Tester i
 
 MetaTrader in your browser. Run the MetaTrader 5 terminal and MetaEditor in a lightweight Linux desktop container accessible from any browser: charts, Expert Advisors (EAs), MetaEditor, and Strategy Tester. One container runs one trading account.
 
+![MetaTrader 5 on the container desktop, showing Market Watch, the Navigator and a gold chart on a demo account](assets/screenshot.png)
+
 Runs under WineHQ staging on [linuxserver.io's Selkies desktop](https://github.com/linuxserver/docker-baseimage-selkies) (Debian 13). Secure defaults include:
 
 - Required password authentication, served exclusively over HTTPS.

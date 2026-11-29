@@ -18,6 +18,8 @@ Runs under WineHQ staging on [linuxserver.io's Selkies desktop](https://github.c
 
 > 📖 **Full documentation at [metatrader-docker.blunan.com](https://metatrader-docker.blunan.com/):** reverse proxies, VPNs, settings, updates, and troubleshooting.
 
+![MetaTrader 5 on the container desktop, showing Market Watch, the Navigator and a gold chart on a demo account](https://raw.githubusercontent.com/blunan/metatrader-docker/main/docs/assets/screenshot.png)
+
 ## ✨ Features
 
 - 🌐 **Any browser** — charts, EAs, MetaEditor, and Strategy Tester with shared clipboard and audio support.
