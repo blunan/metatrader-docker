@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.0.0](https://github.com/blunan/metatrader-docker/compare/v1.1.9...v2.0.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* stop reading TLS_CERT_FILE, TLS_KEY_FILE and FILE_MANAGER_PATH ([#56](https://github.com/blunan/metatrader-docker/issues/56))
+* tag images by month ([#54](https://github.com/blunan/metatrader-docker/issues/54))
+
+### Features
+
+* relicense under the MIT license ([#53](https://github.com/blunan/metatrader-docker/issues/53)) ([d2b05c8](https://github.com/blunan/metatrader-docker/commit/d2b05c8346ad35ad16b3260a1a521c0a86ee0799))
+* stop reading TLS_CERT_FILE, TLS_KEY_FILE and FILE_MANAGER_PATH ([#56](https://github.com/blunan/metatrader-docker/issues/56)) ([61e55c9](https://github.com/blunan/metatrader-docker/commit/61e55c9301902ba3810c09a567cb2e5c0b8e4bec))
+* tag images by month ([#54](https://github.com/blunan/metatrader-docker/issues/54)) ([5ef357e](https://github.com/blunan/metatrader-docker/commit/5ef357eef3f452c30cc4601a2f9123710ab6c1b9))
+
 ## [1.1.9](https://github.com/blunan/metatrader-docker/compare/v1.1.8...v1.1.9) (2026-11-28)
 
 
