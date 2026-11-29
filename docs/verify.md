@@ -13,13 +13,13 @@ Every published image is cryptographically signed keyless with Cosign via GitHub
 Inspect and verify an image:
 
 ```sh
-docker buildx imagetools inspect ghcr.io/blunan/metatrader-docker:20261019.1
+docker buildx imagetools inspect ghcr.io/blunan/metatrader-docker:2026.11.0
 cosign verify ghcr.io/blunan/metatrader-docker@sha256:<digest> \
   --certificate-identity https://github.com/blunan/metatrader-docker/.github/workflows/image.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Pin the verified digest in `compose.yaml` (or `docker run`): `ghcr.io/blunan/metatrader-docker:20261019.1@sha256:<digest>`.
+Pin the verified digest in `compose.yaml` (or `docker run`): `ghcr.io/blunan/metatrader-docker:2026.11.0@sha256:<digest>`.
 
 ## SBOM and build provenance
 

@@ -249,7 +249,9 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "$IMAGE@$DIGEST"
 
-      # Tag with latest, unique date tag (YYYYMMDD.N), and sha-<commit>.
+      # Tag with latest, the month (YYYY.M, moving), a fixed build tag (YYYY.M.N, N from 0
+      # each month) and sha-<commit>. Unpadded months keep the tags valid SemVer, so
+      # update tools sort them.
       - name: Tag
         working-directory: ${{ runner.temp }}
         env:
@@ -268,10 +270,12 @@ jobs:
             url="${next:+https://ghcr.io$next}"
           done
           has() { printf '%s\n' "${existing[@]}" | grep -qx -- "$1"; }
-          day="$(date -u +%Y%m%d)"
-          last="$(printf '%s\n' "${existing[@]}" | sed -n -E "s/^$day\.([0-9]+)$/\1/p" | sort -n | tail -n 1)"
-          date_tag="$day.$((${last:-0} + 1))"
-          tags=(latest "$date_tag")
+          month="$(date -u +%Y).$((10#$(date -u +%m)))"
+          last="$(printf '%s\n' "${existing[@]}" | sed -n -E "s/^${month/./\\.}\.([0-9]+)$/\1/p" | sort -n | tail -n 1)"
+          n=0
+          [[ -z "$last" ]] || n=$((last + 1))
+          build_tag="$month.$n"
+          tags=(latest "$month" "$build_tag")
           has "sha-${GITHUB_SHA::7}" || tags+=("sha-${GITHUB_SHA::7}")
           type="$(jq -r .mediaType index.json)"
           for tag in "${tags[@]}"; do

@@ -30,12 +30,15 @@ From mildest to most disruptive:
 
 ## Updating the image
 
-- **Image tags:**
-    - `latest`: Tracks the most recent automated build.
-    - Date tags (e.g. `20261019.1`): Pinned daily releases formatted for container update tools (e.g. WUD). Subsequent builds on the same date append `.2`, etc.
-    - Commit tags (`sha-<commit>`): Specific git commit builds.
-- **Rollbacks:** Pin the previous date tag instead of `latest`.
-- **Versions:** [Releases](https://github.com/blunan/metatrader-docker/releases) list what changed in each version (e.g. `v1.1.0` added opt-in Python). Release versions are GitHub release tags, not container image tags: pull `latest` or a date tag.
+- **Image tags,** named by month:
+    - `latest`: the most recent build.
+    - Month tags (e.g. `2026.11`): the month's most recent build. A month tag stops moving when the month ends.
+    - Build tags (e.g. `2026.11.0`): one fixed tag per build, counting from 0 each month. They never move, so pin one for a live account.
+    - Commit tags (`sha-<commit>`): a commit's first build.
+    - Months have no leading zero (`2026.9.0`), so the tags are valid SemVer and update tools order them on their own. To keep an update tool on one kind of tag, give it a pattern: `^\d{4}\.\d{1,2}\.\d+$` for build tags, `^\d{4}\.\d{1,2}$` for month tags.
+    - Images up to 1.1.9 were also tagged by day (e.g. `20261019.1`). Those tags stay in the registry but get no new builds: move to a build or month tag.
+- **Rollbacks:** Pin the previous build tag instead of `latest`.
+- **Versions:** [Releases](https://github.com/blunan/metatrader-docker/releases) list what changed in each version (e.g. `v1.1.0` added opt-in Python). Release versions are GitHub release tags, not container image tags: pull `latest`, a month tag or a build tag.
 - **Python environments (`MT_PYTHON=true`):** Updated images automatically upgrade Python and pinned wheels in `/config` on boot. Rolling back restores previous pinned wheels while preserving newer Python binaries.
 
 To update:

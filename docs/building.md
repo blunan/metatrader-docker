@@ -46,7 +46,7 @@ tests/access.sh
 - Image build and `tests/access.sh --host` on pinned Docker Engine (`DOCKER_VERSION`).
 - Trivy vulnerability and secret scanning (fails on fixable HIGH/CRITICAL findings; exceptions documented in `.trivyignore.yaml`).
 
-On `main`, the workflow pushes the verified image, signs the digest with Cosign, and tags it `latest`, a date tag and `sha-<commit>` (see [Security and verification](verify.md)).
+On `main`, the workflow pushes the verified image, signs the digest with Cosign, and tags it `latest`, a month tag, a build tag and `sha-<commit>` (see [Security and verification](verify.md)).
 
 Renovate batches dependency updates into scheduled pull requests (Actions/runners, Wine, Windows Python/packages, and minor/patch bumps). Wine and Python PRs carry the `manual-test` label for verification prior to merging because CI does not run full GUI installations. Dependencies (`MetaTrader5`, `numpy`) are pinned with SHA-256 hashes in `root/opt/mt/python-requirements.txt`.
 
