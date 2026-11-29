@@ -94,6 +94,12 @@ else
   finish
 fi
 
+versions="$(mt_log | grep -o -E 'versions: MetaTrader 5 build [0-9]+, Wine [0-9].*' | head -n 1 || true)"
+if [[ -n "$versions" ]]; then
+  pass "${versions/: / }"
+else
+  fail "no versions line naming MetaTrader's build and Wine's version"
+fi
 if (($(count 'REFUSED') == 0)); then
   pass "no installer refused"
 else
@@ -144,8 +150,9 @@ if until_log 'starting MetaTrader' 2 300 && until_healthy 300; then
 else
   fail "MetaTrader didn't come back after the restart"
 fi
-if [[ "$(count 'creating the Wine prefix')" == 1 && "$(count 'install done in')" == 1 ]]; then
-  pass "the restart kept the Wine prefix and installed nothing"
+if [[ "$(count 'creating the Wine prefix')" == 1 && "$(count 'install done in')" == 1 &&
+  "$(count '[mt] versions: ')" == 2 ]]; then
+  pass "the restart kept the Wine prefix, installed nothing and logged the versions again"
 else
   fail "the restart installed again"
 fi

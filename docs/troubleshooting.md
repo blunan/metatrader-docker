@@ -11,7 +11,7 @@ Find the logs, fix common failures, and recognize startup messages you can ignor
 - **`docker logs metatrader-docker`** (or `docker compose logs`):
     - `[mt-cert]`: TLS certificate creation and renewals.
     - `[mt-access]`: Security and environment validation results.
-    - `[mt]`: Component downloads, signature verification, and MetaTrader startup.
+    - `[mt]`: Component downloads, signature verification, and MetaTrader startup. Each start logs a `versions:` line with MetaTrader's build and the Wine and WebView2 versions (and Python's, with `MT_PYTHON=true`), e.g. `versions: MetaTrader 5 build 6331, Wine 11.22 (Staging), WebView2 156.0.4314.50`. Include it in bug reports.
     - `[mt-stop]`: Graceful shutdown and account state preservation.
     - nginx request and authentication logs.
     - Wine runtime output.
