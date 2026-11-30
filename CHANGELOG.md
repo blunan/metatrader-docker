@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/blunan/metatrader-docker/compare/v2.1.0...v2.1.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* build osslsigncode 2.16 from its signed source ([#67](https://github.com/blunan/metatrader-docker/issues/67)) ([a948ed0](https://github.com/blunan/metatrader-docker/commit/a948ed0b5c4c10decd47f85ce7f9be5d72dfb746))
+
 ## [2.1.0](https://github.com/blunan/metatrader-docker/compare/v2.0.0...v2.1.0) (2026-11-29)
 
 
