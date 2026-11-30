@@ -30,6 +30,7 @@ From mildest to most disruptive:
 
 ## Updating the image
 
+- **Registries:** `ghcr.io/blunan/metatrader-docker`, the default, and its mirror `docker.io/blunan/metatrader-docker` on Docker Hub. Each build goes to both with the same digest, tags and signature, so you can switch between them without changing what you run.
 - **Image tags,** named by month:
     - `latest`: the most recent build.
     - Month tags (e.g. `2026.11`): the month's most recent build. A month tag stops moving when the month ends.
