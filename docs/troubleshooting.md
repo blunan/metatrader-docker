@@ -51,6 +51,8 @@ MetaTrader refuses old Wine releases. The image ships a current WineHQ staging r
 
 MetaTrader rewrites its saved logins when it closes, and under Wine a close that's cut short leaves them unreadable. The container keeps a copy during a normal stop, so this follows a stop that didn't wait: `docker kill`, a `stop_grace_period` under 30s, or the container hitting its memory limit. Log in again with *Save password* checked, and keep `stop_grace_period: 30s`.
 
+It also appears once after you [bring your data](operations.md#bring-your-metatrader-data) from another install: MetaTrader drops logins saved somewhere else. Log in again.
+
 ### Market, Signals or Help stay blank
 
 These panes run in Microsoft Edge WebView2, the first thing stopped when the container reaches its memory limit (the log says `[mt-edge-oom]`). Close the pane and open it again. If it happens often, raise `mem_limit` to `6g` (see [HTML panes and memory](using.md#html-panes-and-memory)).

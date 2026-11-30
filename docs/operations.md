@@ -1,10 +1,10 @@
 ---
-description: Stop, restart, update and back up the metatrader-docker container, check its health and halt trading fast when you need to.
+description: Stop, restart, update and back up the metatrader-docker container, bring your MetaTrader data from Windows, and halt trading fast when you need to.
 ---
 
 # Operations and updates
 
-Stop, restart, update and back up the container, check its health, and halt trading fast when you need to.
+Stop, restart, update and back up the container, bring your MetaTrader data from Windows or another container, check its health, and halt trading fast when you need to.
 
 ## Stopping and restarts
 
@@ -98,6 +98,45 @@ With `docker run`, run the command from the [quick start](quick-start.md#4-start
 - MetaTrader starts without installing anything, still logged in, with the same certificate, so browsers that trust it keep trusting it.
 - If your user's UID or GID on the new server isn't `1000`, set `PUID` and `PGID` as in the [quick start](quick-start.md#1-create-the-folders).
 - **Moving to a new server:** stop the old container for good before starting the restored one. Two containers logged in to one account run the same EAs twice, so every trade is placed twice.
+
+## Bring your MetaTrader data { #bring-your-metatrader-data }
+
+Move your EAs, indicators, charts and settings from MetaTrader on Windows, or from another container, into this one. Saved broker logins don't move: MetaTrader ties them to the install that saved them, so you log in again.
+
+| Moves | Doesn't move |
+|---|---|
+| EAs, indicators, scripts and their source, `Include`, `Libraries` and presets | Saved logins: you enter the password again |
+| Chart profiles and templates, with the EA on each chart | Price history: MetaTrader downloads it again |
+| Files your EAs keep in `MQL5/Files` | Strategy Tester cache |
+| MetaTrader's options and its list of broker servers | Market products: download them again (see below) |
+
+1. **Find the data folder** in the old MetaTrader: **File** > **Open Data Folder**. On Windows it's usually `C:\Users\<you>\AppData\Roaming\MetaQuotes\Terminal\<ID>`. A portable install, or another container, keeps it in the `MetaTrader 5` install folder.
+2. **Close the old MetaTrader,** so it saves your charts. Keep it closed: two terminals running the same EAs on one account place every trade twice.
+3. **Copy `MQL5` and `Config`** from the data folder to the server, for example as a zip with `scp` or WinSCP. Leave out `Bases`, `logs` and `Tester`: they can take gigabytes, and MetaTrader rebuilds them.
+4. **Install MetaTrader here first:** follow the [quick start](quick-start.md) until MetaTrader shows in your browser, then stop the container:
+
+    ```sh
+    cd metatrader-docker
+    docker compose stop
+    ```
+
+5. **Copy the folders into MetaTrader's own folder** in `data`. `cp` merges them with what's there, and `chown` gives them to the container's user (`PUID` and `PGID`, `1000` by default), so MetaTrader can write to them:
+
+    ```sh
+    mt="data/.wine/drive_c/Program Files/MetaTrader 5"
+    sudo cp -r ~/old-metatrader/MQL5 ~/old-metatrader/Config "$mt/"
+    sudo chown -R 1000:1000 "$mt/MQL5" "$mt/Config"
+    docker compose start
+    ```
+
+6. **Log in:** **File** > **Login to Trade Account**, with *Save password* checked. On this first start, MetaTrader's journal says `Accounts deleted due security reason`: that's the copied login being dropped, not a fault.
+7. **Check before trading:** each chart has its EA, and **Tools** > **Options** > **Expert Advisors** has what your EAs need. Then turn on **Algo Trading**.
+
+With `docker run`, use `docker stop metatrader-docker` and `docker start metatrader-docker` instead.
+
+- **Keep each EA at the path its chart uses,** or MetaTrader drops it from the chart and saves the profile without it. Copying `MQL5` as above keeps the paths. An EA you move into the `ea` folder shows under `Mounted` instead (see [The EA folder](settings.md#the-ea-folder-mql5)), so charts that used it need it attached again. Coming from a container of this image, bring its `ea` folder too, before the first start: its charts load EAs from `Mounted`.
+- **Market products:** log in to your MQL5 account in MetaTrader (**Tools** > **Options** > **Community**), then install them again from **Market** > **Purchased**. Each new install uses one of the product's activations.
+- **DLLs:** EAs that call a DLL need *Allow DLL imports* in their settings. A DLL written for Windows itself may not run under Wine: try it on a demo account first.
 
 ## Updates inside the container
 
