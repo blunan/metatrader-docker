@@ -40,7 +40,7 @@ curl -kv --max-time 5 https://<server-address>:3001/
 
 ## Pin a digest and check its signature
 
-Every published image is cryptographically signed keyless with Cosign via GitHub Actions. Only builds passing all automated tests and vulnerability scans are signed and tagged.
+Every published image is cryptographically signed keyless with Cosign via GitHub Actions, on GHCR and on Docker Hub. Only builds passing all automated tests and vulnerability scans are signed and tagged.
 
 Inspect and verify an image:
 
@@ -52,6 +52,14 @@ cosign verify ghcr.io/blunan/metatrader-docker@sha256:<digest> \
 ```
 
 Pin the verified digest in `compose.yaml` (or `docker run`): `ghcr.io/blunan/metatrader-docker:2026.11.0@sha256:<digest>`.
+
+The Docker Hub mirror carries the same digest, signed by the same workflow. To pull from it, swap the image name and keep the identity:
+
+```sh
+cosign verify docker.io/blunan/metatrader-docker@sha256:<digest> \
+  --certificate-identity https://github.com/blunan/metatrader-docker/.github/workflows/image.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 ## SBOM and build provenance
 

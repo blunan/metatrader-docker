@@ -47,7 +47,7 @@ tests/access.sh
 - Image build and `tests/access.sh --host` on pinned Docker Engine (`DOCKER_VERSION`).
 - Trivy vulnerability and secret scanning (fails on fixable HIGH/CRITICAL findings; exceptions documented in `.trivyignore.yaml`).
 
-On `main`, the workflow pushes the verified image, signs the digest with Cosign, and tags it `latest`, a month tag, a build tag and `sha-<commit>` (see [Security and verification](verify.md)).
+On `main`, the workflow pushes the verified image to GHCR and Docker Hub in one push, so both get the same digest, signs it on each with Cosign, and tags it `latest`, a month tag, a build tag and `sha-<commit>` on each (see [Security and verification](verify.md)). The Docker Hub token is an environment secret of `docker-hub`, which only `main` can use. If its login fails, the build still goes to GHCR, and the job fails at the end so you renew the token.
 
 `.github/workflows/canary.yml` runs `tests/canary.sh` every Monday at 10:00 Mexico City time (16:00 UTC), on pull requests labeled `manual-test`, and on changes to the canary. It isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge; its log and screenshot are kept as a run artifact for 30 days.
 

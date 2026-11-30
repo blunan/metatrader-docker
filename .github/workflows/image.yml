@@ -1,4 +1,4 @@
-# Builds, tests, and scans image on PRs. On main, pushes to GHCR and signs with Cosign.
+# Builds, tests, and scans image on PRs. On main, pushes to GHCR and Docker Hub and signs with Cosign.
 name: image
 
 on:
@@ -21,6 +21,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/blunan/metatrader-docker
+  HUB_IMAGE: docker.io/blunan/metatrader-docker
   IDENTITY: https://github.com/blunan/metatrader-docker/.github/workflows/image.yml@refs/heads/main
   ISSUER: https://token.actions.githubusercontent.com
   # renovate: datasource=github-releases depName=sigstore/cosign
@@ -174,6 +175,8 @@ jobs:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
+    # The Docker Hub token lives in this environment, which only main can deploy to.
+    environment: docker-hub
     permissions:
       contents: read
       packages: write
@@ -197,13 +200,25 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Push image by digest before signing.
+      # A failed Docker Hub login (an expired token) must not stop GHCR: the build then pushes
+      # to GHCR only, and the last step fails the job once GHCR is tagged.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        id: hub
+        continue-on-error: true
+        with:
+          registry: docker.io
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Push image by digest before signing. One push to both registries gives Docker Hub the
+      # same digest without reading it back from GHCR, where every manifest read counts as a
+      # download.
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,"name=${{ steps.hub.outcome == 'success' && format('{0},{1}', env.IMAGE, env.HUB_IMAGE) || env.IMAGE }}",push-by-digest=true,name-canonical=true,push=true
           provenance: mode=max
           sbom: true
           cache-from: type=gha
@@ -253,6 +268,7 @@ jobs:
       # each month) and sha-<commit>. Unpadded months keep the tags valid SemVer, so
       # update tools sort them.
       - name: Tag
+        id: tag
         working-directory: ${{ runner.temp }}
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -284,6 +300,7 @@ jobs:
               tr -d '\r' | sed -n -E 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')"
             [[ "$got" == "$DIGEST" ]] || { echo "$tag was stored as $got, not $DIGEST" >&2; exit 1; }
           done
+          echo "tags=${tags[*]}" >> "$GITHUB_OUTPUT"
           listed=""
           for tag in "${tags[@]}"; do listed+="\`$tag\` "; done
           {
@@ -298,3 +315,50 @@ jobs:
             echo "  --certificate-oidc-issuer $ISSUER"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sign the digest on Docker Hub
+        if: steps.hub.outcome == 'success'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$HUB_IMAGE@$DIGEST"
+
+      # The same tags as on GHCR, through the registry API, from the index GHCR returned: same
+      # bytes, same digest.
+      - name: Tag on Docker Hub
+        if: steps.hub.outcome == 'success'
+        working-directory: ${{ runner.temp }}
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PUBLISHED_TAGS: ${{ steps.tag.outputs.tags }}
+          HUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          repo="${HUB_IMAGE#docker.io/}"
+          # The credentials go to curl on stdin, not in its arguments.
+          bearer="$(printf 'user = "%s:%s"\n' "$HUB_USERNAME" "$HUB_TOKEN" |
+            curl -fsS -K - "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$repo:pull,push" |
+            jq -r .token)"
+          echo "::add-mask::$bearer"
+          type="$(jq -r .mediaType index.json)"
+          read -r -a tags <<< "$PUBLISHED_TAGS"
+          for tag in "${tags[@]}"; do
+            got="$(curl -fsS -X PUT -H "Authorization: Bearer $bearer" -H "Content-Type: $type" \
+              --data-binary @index.json -D - -o /dev/null "https://registry-1.docker.io/v2/$repo/manifests/$tag" |
+              tr -d '\r' | sed -n -E 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')"
+            [[ "$got" == "$DIGEST" ]] || { echo "$tag was stored as $got, not $DIGEST" >&2; exit 1; }
+          done
+          listed=""
+          for tag in "${tags[@]}"; do listed+="\`$tag\` "; done
+          {
+            echo
+            echo "### Published $HUB_IMAGE"
+            echo
+            echo "- Digest: \`$DIGEST\`"
+            echo "- Tags: $listed"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Docker Hub login failed
+        if: steps.hub.outcome == 'failure'
+        run: |
+          echo "::error::Docker Hub login failed, so this build is on GHCR only. Renew DOCKERHUB_TOKEN in the docker-hub environment, then re-run this workflow."
+          exit 1
