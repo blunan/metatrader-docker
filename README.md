@@ -7,6 +7,7 @@
 [![License](https://img.shields.io/github/license/blunan/metatrader-docker)](https://github.com/blunan/metatrader-docker/blob/main/LICENSE)
 [![Image on GHCR](https://img.shields.io/badge/image-ghcr.io%2Fblunan%2Fmetatrader--docker-2496ED?logo=docker&logoColor=white)](https://github.com/blunan/metatrader-docker/pkgs/container/metatrader-docker)
 [![Image on Docker Hub](https://img.shields.io/badge/image-docker.io%2Fblunan%2Fmetatrader--docker-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/blunan/metatrader-docker)
+[![Docker Hub pulls](https://img.shields.io/docker/pulls/blunan/metatrader-docker?logo=docker&logoColor=white)](https://hub.docker.com/r/blunan/metatrader-docker)
 [![Signed with Cosign](https://img.shields.io/badge/signed-cosign-6D28D9)](https://metatrader-docker.blunan.com/verify/)
 ![Platform linux/amd64](https://img.shields.io/badge/platform-linux%2Famd64-lightgrey?logo=linux&logoColor=white)
 ![MetaTrader 5](https://img.shields.io/badge/metatrader-5-4A76B8)
