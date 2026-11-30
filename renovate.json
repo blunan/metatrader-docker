@@ -25,7 +25,7 @@
     {
       "description": "Batches minor and patch updates into a single monthly PR tested by CI.",
       "matchManagers": ["!github-actions", "!pip_requirements"],
-      "matchDepNames": ["!winehq-staging", "!python/cpython"],
+      "matchDepNames": ["!winehq-staging", "!python/cpython", "!mtrojnar/osslsigncode"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "Minor and Patch Updates",
       "addLabels": ["minor-patch"]
@@ -47,6 +47,12 @@
       "prBodyNotes": [
         "The canary installs and starts MetaTrader on this PR. It can't log in, so before merging, check on tests/compose.dev.yaml that a saved login survives a restart."
       ]
+    },
+    {
+      "description": "osslsigncode, which checks every installer's signature, as its own PR; the canary checks the real installers on it. Release tags only, not the macos-arm64-* ones.",
+      "matchDepNames": ["mtrojnar/osslsigncode"],
+      "allowedVersions": "/^\\d+\\.\\d+$/",
+      "addLabels": ["manual-test", "osslsigncode"]
     },
     {
       "description": "Windows Python 3.14 patch updates in run-terminal.sh, grouped with package updates.",

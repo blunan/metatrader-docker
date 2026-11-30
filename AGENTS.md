@@ -181,6 +181,7 @@ The root `Dockerfile` defines the production image. When modifying it:
 
 - Preserve the pinned base-image digest and Debian 13 compatibility.
 - Keep the WineHQ Staging version controlled, and preserve WineHQ signing-key fingerprint verification.
+- Build osslsigncode from its GPG-signed source in the `osslsigncode` stage, checked against the pinned release-key fingerprint: Debian trixie's package has memory-safety bugs in the code that reads installers.
 - Use explicit build arguments for configurable versions.
 - Avoid unnecessary build dependencies; use `--no-install-recommends` for Debian packages, and clean package caches and temporary installation files.
 - Preserve the existing Wine debug-symbol stripping behavior and certificate fingerprint validation.
