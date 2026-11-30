@@ -78,7 +78,9 @@ For firewalls restricting outbound egress:
 |---|---|---|
 | Build | `pkg-containers.githubusercontent.com` | Base image layer downloads (GHCR blob storage) |
 | Build | `dl.winehq.org` | WineHQ archive signing key and Debian staging packages |
-| Build | `deb.debian.org` | Debian package repository (`osslsigncode`, dependencies) |
+| Build | `deb.debian.org` | Debian package repository (dependencies, and the tools that build `osslsigncode`) |
+| Build | `github.com`, `release-assets.githubusercontent.com` | `osslsigncode` source and its signature |
+| Build | `keyserver.ubuntu.com` | The `osslsigncode` release key, checked against its pinned fingerprint |
 | Build | `security.debian.org` | Debian security updates (`apt-get upgrade`) |
 | Build | `deb.nodesource.com` | NodeSource repository in upstream base image (`apt-get update`) |
 | Build | `download.mql5.com` | MetaTrader installer and binary components |

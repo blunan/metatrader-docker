@@ -1,5 +1,42 @@
 # syntax=docker/dockerfile:1
 # MetaTrader in Docker: MetaTrader in the browser, on linuxserver's Selkies desktop.
+
+# osslsigncode, built from its signed source. It parses each downloaded installer before
+# trusting it, and Debian trixie's 2.9 has memory-safety bugs in that code, fixed in 2.12 and
+# 2.13 (CVE-2026-39853, CVE-2026-39855, CVE-2026-39856, CVE-2025-70888).
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS osslsigncode
+
+# renovate: datasource=github-releases depName=mtrojnar/osslsigncode
+ARG OSSLSIGNCODE_VERSION=2.16
+
+RUN <<'EOF'
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends \
+  ca-certificates cmake curl gcc gpg gpgv libc6-dev libssl-dev make zlib1g-dev
+
+cd /tmp
+src="osslsigncode-$OSSLSIGNCODE_VERSION"
+url="https://github.com/mtrojnar/osslsigncode/releases/download/$OSSLSIGNCODE_VERSION"
+curl -fsSLO "$url/$src.tar.gz"
+curl -fsSLO "$url/$src.tar.gz.asc"
+# Michał Trojnara's release key; Debian's osslsigncode package pins the same one.
+key=AC915EA30645D9D3D4DAE4FEB1048932DD3AAAA3
+curl -fsSL -o key.asc "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$key"
+gpg --dearmor -o key.gpg key.asc
+# VALIDSIG's last field is the primary key's fingerprint, whichever subkey signed.
+gpgv --status-fd 1 --keyring ./key.gpg "$src.tar.gz.asc" "$src.tar.gz" 2> /dev/null |
+  awk -v key="$key" '$2 == "VALIDSIG" && $NF == key { ok = 1 } END { exit !ok }'
+
+tar -xzf "$src.tar.gz"
+cmake -S "$src" -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
+cmake --build build -j "$(nproc)"
+install -m 0755 -s build/osslsigncode /usr/local/bin/osslsigncode
+/usr/local/bin/osslsigncode --version
+EOF
+
 FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:793fc3628ad6e089aecfd9f862de3ad5d9df05f1db783363c812f77d6541ccc3
 
 # Strip Wine debug symbols to save ~1 GB. Set false for crash backtraces.
@@ -41,7 +78,7 @@ ENV TITLE=MetaTrader \
     NO_GAMEPAD=true \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
-# Install WineHQ staging (verified by GPG fingerprint) and osslsigncode.
+# Install WineHQ staging (verified by GPG fingerprint).
 RUN <<'EOF'
 #!/bin/bash
 set -euo pipefail
@@ -59,8 +96,7 @@ dpkg --add-architecture i386
 apt-get update
 apt-get install -y --no-install-recommends \
   winehq-staging="$WINE_VERSION" wine-staging="$WINE_VERSION" \
-  wine-staging-amd64="$WINE_VERSION" wine-staging-i386:i386="$WINE_VERSION" \
-  osslsigncode
+  wine-staging-amd64="$WINE_VERSION" wine-staging-i386:i386="$WINE_VERSION"
 apt-mark hold winehq-staging wine-staging wine-staging-amd64 wine-staging-i386
 
 if [ "$STRIP_WINE_DEBUG" = true ]; then
@@ -130,9 +166,12 @@ test "$(grep -c -F 'mkdir -p ${FILE_MANAGER_PATH}' "$run")" -eq 0
 EOF
 
 COPY root/ /
+COPY --from=osslsigncode /usr/local/bin/osslsigncode /usr/local/bin/osslsigncode
 
-# Validate GTK 3 availability, and the syntax of notice.py and file-version.py.
-RUN /usr/bin/python3 -I -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' && \
+# Validate GTK 3 availability, that osslsigncode finds its libraries, and the syntax of
+# notice.py and file-version.py.
+RUN osslsigncode --version && \
+    /usr/bin/python3 -I -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' && \
     for f in /opt/mt/notice.py /opt/mt/file-version.py; do \
       /usr/bin/python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" || exit 1; \
     done

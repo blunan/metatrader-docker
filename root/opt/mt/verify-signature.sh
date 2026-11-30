@@ -139,4 +139,7 @@ fi
 if (( matches == 0 )); then
   refuse "has a valid signature, but not from $organisation: $signer"
 fi
-log "signature ok: signed by $signer, through ${issuer##*/CN=}, timestamp ${timestamp:-none}"
+# The issuer's common name, from either name format: /C=US/O=.../CN=X (osslsigncode 2.9 and
+# older) or CN=X,O=...,C=US (newer).
+issuer_cn="$(sed -n -E 's/(^|.*[/,])CN=([^,/]*).*/\2/p' <<< "$issuer")"
+log "signature ok: signed by $signer, through ${issuer_cn:-$issuer}, timestamp ${timestamp:-none}"
