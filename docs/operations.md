@@ -14,11 +14,25 @@ Stop, restart, update and back up the container, bring your MetaTrader data from
 
 ## Health check
 
-`docker ps` indicates `healthy` once MetaTrader is running and the internal desktop server responds.
+`docker ps` shows `healthy` while MetaTrader runs and the desktop answers. Set `MT_HEALTH` to add MetaTrader's trading status, read from its own journal:
 
-- Does not indicate broker connection status or EA execution (inspect MetaTrader's status bar and Journal tab for trading state).
-- View health check output: `docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' metatrader-docker`.
-- Container healthchecks have a 5-minute start period to accommodate initial provisioning.
+| `MT_HEALTH` | Unhealthy when |
+|---|---|
+| `running` (default) | MetaTrader isn't running, or the desktop doesn't answer. |
+| `connected` | As `running`, or MetaTrader has been without its trade server for 10 minutes (disconnected, a failed login, or no login since it started), or the account's trading is disabled, as after a login with the investor password. |
+| `trading` | As `connected`, or Algo Trading is off, or no EA is loaded. After a start, MetaTrader gets 2 minutes to load its EAs. |
+
+- **Read-only:** the check reads MetaTrader's journal from where it stood when the container started, and never older history. Nothing runs inside MetaTrader.
+- **Up to a minute late:** MetaTrader can write a journal line up to a minute after the event, and the check sees the change only then.
+- **10 minutes:** trade servers drop connections several times a day, and nearly all come back within a minute. Some brokers restart their servers for longer on weekends, and the check reports that.
+- **Output:** never the login, the server's name or an IP address, since anything with access to Docker's API can read it. For example, `ok: MetaTrader is running, the desktop answers, the trade server is connected, Algo Trading is on, 1 EA loaded`. View it with `docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' metatrader-docker`.
+- **Details:** `docker exec metatrader-docker mt status` shows MetaTrader's build, the server and since when it's connected, the account's trading, Algo Trading and the loaded EAs. Add `--json` for scripts.
+- **Algo Trading:** a new installation starts with it off, so switch it on in the toolbar before you set `MT_HEALTH=trading`. Turning it off on purpose, as in [Stopping trading in a hurry](#stopping-trading-in-a-hurry), reports `unhealthy`.
+- **Limits:** the journal must be in English, MetaTrader's language in this image unless you change it under **View** > **Languages**. An EA that's loaded but stuck, or whose own **Allow Algo Trading** box is off, isn't detected.
+- **Start period:** 5 minutes, for the first start's installation.
+
+!!! warning "Nothing restarts an unhealthy container, unless you add it"
+    Docker itself only reports `unhealthy`. Alert from the host instead, for example with an Uptime Kuma Docker container monitor, or `docker events --filter event=health_status`. Docker Swarm, Dokploy applications and autoheal do restart unhealthy containers, so with `connected` or `trading` they'd restart MetaTrader during a broker's outage.
 
 ## Stopping trading in a hurry
 

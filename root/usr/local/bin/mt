@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# mt: MetaTrader's status from outside the desktop: docker exec <container> mt status [--json].
+# Runs status.py as the desktop user (abc), who owns its cursor in /run/mt/status. Read-only.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mt status [--json]" >&2
+  exit 2
+}
+
+if [[ "${1:-}" != status ]] || (($# > 2)) || [[ $# == 2 && "$2" != --json ]]; then
+  usage
+fi
+shift
+if ((EUID == 0)); then
+  exec s6-setuidgid abc /usr/bin/python3 -I /opt/mt/status.py "$@"
+fi
+if [[ "$(id -un)" == abc ]]; then
+  exec /usr/bin/python3 -I /opt/mt/status.py "$@"
+fi
+echo "mt status runs as root (docker exec's default) or as the desktop user, abc." >&2
+exit 1

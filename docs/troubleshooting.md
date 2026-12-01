@@ -23,6 +23,7 @@ Find the logs, fix common failures, and recognize startup messages you can ignor
 - **Install fails at step 1 with `wine: socket : Function not implemented`:** Docker 29.4.2 seccomp profile blocks the `socketcall` syscall required by 32-bit Wine processes. Upgrade Docker to 29.4.3+ (check with `docker version`).
 - **Python provisioning fails (`MT_PYTHON=true`):** Retried every 60s during initial setup. On existing accounts or image upgrades, MetaTrader launches normally while displaying a desktop notification and logging a `WARNING`. If operating behind a firewall, ensure endpoints in [What the container connects to](verify.md#what-the-container-connects-to) are allowed.
 - **Container continuously restarts:** A configuration setting was rejected during startup validation. Inspect logs for `[mt-access] REFUSED:` (see [Refused](settings.md#refused)).
+- **Unhealthy with `MT_HEALTH` set:** the health check's output says what failed, and `docker exec metatrader-docker mt status` shows the details (see [Health check](operations.md#health-check)).
 - **Web page loads but desktop stream fails behind reverse proxy:** The proxy likely rewrote or dropped the `Host` header, triggering WebSocket origin rejection (see [What every proxy needs](access.md#what-every-proxy-needs)).
 - **Verbose Wine debug output:** Configure `WINEDEBUG` (see [Wine's own settings](settings.md#wines-own)).
 

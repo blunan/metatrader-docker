@@ -17,6 +17,8 @@ subfolder="${SUBFOLDER:-/}"
 
 log() { printf '[mt-access] %s\n' "$*"; }
 warn() { printf '[mt-access] WARNING: %s\n' "$*"; }
+# refuse <reason> [detail...]: stops the container. Settings that aren't about protection
+# set refuse_end first, so the last line doesn't claim the container would start unprotected.
 refuse() {
   printf '[mt-access] REFUSED: %s\n' "$1"
   shift
@@ -24,7 +26,7 @@ refuse() {
   for line in "$@"; do
     printf '[mt-access]   %s\n' "$line"
   done
-  printf '[mt-access] The container stops here instead of starting unprotected.\n'
+  printf '[mt-access] %s\n' "${refuse_end:-The container stops here instead of starting unprotected.}"
   exit 1
 }
 
@@ -176,6 +178,16 @@ EOF
   fi
   mapfile -t trusted <<< "$checked"
 fi
+
+## Validate the health check's level. A typo would otherwise leave trading unwatched.
+health_level="${MT_HEALTH:-running}"
+case "$health_level" in
+  running | connected | trading) ;;
+  *)
+    refuse_end="The container stops here instead of running with a health check you didn't choose."
+    refuse "MT_HEALTH must be running, connected or trading." "MT_HEALTH=$MT_HEALTH"
+    ;;
+esac
 
 ## Warn on unused plain HTTP port.
 if [[ -n "${CUSTOM_PORT:-}" ]]; then
@@ -354,13 +366,33 @@ sed \
   -e "s|MT_SOCKET|$socket|g" \
   "$template" > "$site"
 
-# 8. Test nginx configuration.
+# 8. Start the status reader (MT_HEALTH, mt status) at the journal's current end, so it never
+# reads history from before this start: a day of tick warnings can pass 400 MB.
+printf '%s\n' "$health_level" > /run/mt/health-level
+journal_dir="$WINEPREFIX/drive_c/Program Files/MetaTrader 5/logs"
+journal=
+offset=0
+for file in "$journal_dir"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].log; do
+  if [[ -f "$file" && ! -L "$file" ]]; then
+    journal="${file##*/}"
+  fi
+done
+if [[ -n "$journal" ]]; then
+  offset="$(stat -c %s "$journal_dir/$journal")"
+  offset=$((offset - offset % 2))
+fi
+install -d -o abc -g abc -m 0700 /run/mt/status
+printf '{"file": "%s", "offset": %d}\n' "$journal" "$offset" > /run/mt/status/state.json
+chown abc:abc /run/mt/status/state.json
+chmod 0600 /run/mt/status/state.json
+
+# 9. Test nginx configuration.
 if ! nginx_test="$(nginx -t 2>&1)"; then
   mapfile -t lines <<< "$nginx_test"
   refuse "nginx rejected its configuration:" "${lines[@]}"
 fi
 
-# 9. Log startup summary.
+# 10. Log startup summary.
 if (( ${#trusted[@]} > 0 )); then
   allowed="only ${trusted[*]}"
 else
@@ -386,5 +418,10 @@ log "Listening on https://$listen$subfolder (HTTPS only). Host networking: $host
 log "Login: user '$user', password $password_source, kept as a SHA-512 hash that only nginx can read."
 log "Certificate: $cert_source. Clients allowed: $allowed."
 log "Stream: same origin${SELKIES_ALLOWED_ORIGINS:+ and ${SELKIES_ALLOWED_ORIGINS}}; WebSockets only. Clipboard: $clipboard. File transfers: $transfers_shown."
+case "$health_level" in
+  running) health_shown="MetaTrader and the desktop" ;;
+  connected) health_shown="MetaTrader, the desktop and the trade server (MT_HEALTH=connected)" ;;
+  trading) health_shown="MetaTrader, the desktop, the trade server, Algo Trading and the EAs (MT_HEALTH=trading)" ;;
+esac
 log "MetaTrader's AI-agent servers: $agents. Python: $python_state."
-log "Health check: /healthz on /run/mt/health.sock (plain HTTP, inside the container only)."
+log "Health check: $health_shown. The desktop's part is /healthz on /run/mt/health.sock (plain HTTP, inside the container only)."

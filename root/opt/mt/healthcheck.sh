@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # healthcheck.sh: Container healthcheck.
 # Verifies terminal64.exe process is running and desktop/nginx responds on Unix socket.
+# With MT_HEALTH=connected or trading, also checks MetaTrader's trading status in its journal.
 set -euo pipefail
 
 # Match Wine Windows process path for terminal64.exe.
@@ -14,4 +15,26 @@ if [[ "$status" != 200 ]]; then
   echo "the desktop doesn't answer (nginx's health check: ${status/#000/no answer})"
   exit 1
 fi
-echo "ok: MetaTrader is running, and the desktop answers"
+# init-mt-access validated MT_HEALTH and wrote its level.
+level="$(cat /run/mt/health-level 2> /dev/null)" || level=running
+if [[ "$level" != connected && "$level" != trading ]]; then
+  echo "ok: MetaTrader is running, and the desktop answers"
+  exit 0
+fi
+# status.py runs as the desktop user, who owns its cursor; Docker allows the whole check 5 s.
+rc=0
+trading="$(timeout 3 s6-setuidgid abc /usr/bin/python3 -I /opt/mt/status.py --health "$level" 2> /dev/null)" || rc=$?
+case "$rc" in
+  0) echo "ok: MetaTrader is running, the desktop answers, $trading" ;;
+  124)
+    echo "MetaTrader's journal took longer than 3 s to read"
+    exit 1
+    ;;
+  *)
+    if [[ -z "$trading" ]]; then
+      trading="MetaTrader's journal couldn't be read"
+    fi
+    echo "$trading"
+    exit 1
+    ;;
+esac

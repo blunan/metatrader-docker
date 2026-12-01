@@ -273,6 +273,48 @@ notice_window() {
   printf '%s' "$window"
 }
 
+mt_logs='/config/.wine/drive_c/Program Files/MetaTrader 5/logs'
+# A process named as Wine names MetaTrader's: the health check then goes past its first step.
+fake_mt='exec -a "C:\\Program Files\\MetaTrader 5\\terminal64.exe" sleep 900'
+
+# journal <name> <minutes ago> <source> <message> [<end>] [<days ahead>]: appends a line to the
+# day's journal as MetaTrader writes it (UTF-16LE, CRLF, a BOM first), as the desktop user.
+journal() {
+  docker exec -u abc "$run-$1" bash -c '
+    file="$1/$(date -d "+$6 day" +%Y%m%d).log"
+    mkdir -p "$1"
+    [[ -s "$file" ]] || printf "\377\376" > "$file"
+    printf "QQ\t0\t%s.000\t%s\t%s%s" "$(date -d "-$2 min" +%H:%M:%S)" "$3" "$4" "$5" |
+      iconv -f UTF-8 -t UTF-16LE >> "$file"' _ "$mt_logs" "$2" "$3" "$4" "${5-$'\r\n'}" "${6:-0}"
+}
+
+# common_ini <name> <0|1|none>: writes Config/common.ini's Algo Trading switch, in UTF-16 as
+# MetaTrader does; none writes it as a new installation has it, without the switch.
+common_ini() {
+  docker exec -u abc "$run-$1" bash -c '
+    mkdir -p "$1/Config"
+    if [[ "$2" == none ]]; then text="[Common]\r\n"; else text="[Experts]\r\nEnabled=$2\r\n"; fi
+    { printf "\377\376"; printf "$text" | iconv -f UTF-8 -t UTF-16LE; } > "$1/Config/common.ini"' \
+    _ "${mt_logs%/logs}" "$2"
+}
+
+# trading <name> <level>: runs the trading status's health check; prints "<exit code> <line>".
+health_lines=()
+trading() {
+  local rc=0 out
+  out="$(docker exec -u abc "$run-$1" /usr/bin/python3 -I /opt/mt/status.py --health "$2" 2>&1)" || rc=$?
+  health_lines+=("$out")
+  printf '%s %s' "$rc" "$out"
+}
+
+# healthcheck <name>: runs the container's health check; prints "<exit code> <line>".
+healthcheck() {
+  local rc=0 out
+  out="$(docker exec "$run-$1" /opt/mt/healthcheck.sh 2>&1)" || rc=$?
+  health_lines+=("$out")
+  printf '%s %s' "$rc" "$out"
+}
+
 echo "Image: $image"
 docker network create --internal "$net" > /dev/null
 for probe in probe probe2; do
@@ -281,7 +323,7 @@ for probe in probe probe2; do
     --entrypoint sleep "$image" infinity > /dev/null
 done
 
-echo "T1, T10: settings that must stop the container"
+echo "T1, T10, T22: settings that must stop the container"
 refused "T1: no password" "no password"
 refused "T1: 8 characters" "shorter than 12 characters" \
   -v "$tmp/short:/run/secrets/password:ro" -e FILE__PASSWORD=/run/secrets/password
@@ -310,6 +352,7 @@ refused "T10: SUBFOLDER without slashes" "SUBFOLDER must start and end with '/'"
 refused "T10: SELKIES_FILE_TRANSFERS=off" "SELKIES_FILE_TRANSFERS must be" "${with_password[@]}" -e SELKIES_FILE_TRANSFERS=off
 refused "T10: SELKIES_FILE_TRANSFERS=none|locked" "SELKIES_FILE_TRANSFERS must be" "${with_password[@]}" -e 'SELKIES_FILE_TRANSFERS=none|locked'
 refused "T10: SELKIES_CLIPBOARD_ENABLED=off" "SELKIES_CLIPBOARD_ENABLED must be" "${with_password[@]}" -e SELKIES_CLIPBOARD_ENABLED=off
+refused "T22: MT_HEALTH=bogus" "MT_HEALTH must be running, connected or trading" "${with_password[@]}" -e MT_HEALTH=bogus
 refusals_checked
 
 echo "The installers' signature check"
@@ -350,7 +393,7 @@ check_true "Signature check: \"Spoof/O=MetaQuotes Ltd\" as the common name is re
 check_true "Signature check: ...because the signer's organisation is Spoof Ltd" grep -qF \
   "REFUSED: spoofed.exe has a valid signature, but not from MetaQuotes Ltd" <<< "$out"
 
-echo "Defaults (T2, T3, T5-T8, T13, T14, T16, T17, T19-T21)"
+echo "Defaults (T2, T3, T5-T8, T13, T14, T16, T17, T19-T22)"
 start "$net" main "${with_password[@]}"
 if ready main; then
   t="$run-main:3001"
@@ -456,6 +499,8 @@ if ready main; then
   failures_before=$failures
   check_true "MT_PYTHON unset: three install steps" logged main "step 2 of 3: Microsoft Edge WebView2"
   check_true "MT_PYTHON unset: the log says Python: off" logged main "Python: off."
+  check_true "T22: MT_HEALTH unset: the log says the health check covers MetaTrader and the desktop" \
+    logged main "Health check: MetaTrader and the desktop."
   check "the first install is marked as under way" yes \
     "$(docker exec "$run-main" sh -c '[ -f /config/.wine/.installing ] && echo yes || echo no')"
   if (( failures > failures_before )); then
@@ -483,6 +528,10 @@ if ready main; then
     sleep 1
   done
   check "MT_PYTHON: Python's warning window stays above the others, and only it" 1 "$above"
+  docker exec -d -u abc "$run-main" bash -c "$fake_mt"
+  sleep 1
+  check "T22: MT_HEALTH unset: the health check's output is unchanged" \
+    "0 ok: MetaTrader is running, and the desktop answers" "$(healthcheck main)"
   # Simulate default Linuxserver.io certificate to verify replacement.
   docker exec -u abc "$run-main" openssl req -new -x509 -days 3650 -nodes \
     -out /config/ssl/cert.pem -keyout /config/ssl/cert.key \
@@ -498,6 +547,106 @@ if ready main; then
   fi
 fi
 docker rm -f "$run-main" > /dev/null
+
+echo "Trading status in the health check (T22)"
+# A time zone that puts the container's clock near noon, so lines dated minutes ago never fall
+# on another day's journal file.
+noon=$(((12 - 10#$(date -u +%H) + 36) % 24 - 12))
+start "$net" status "${with_password[@]}" -e MT_HEALTH=trading -e "TZ=NOON$((-noon))"
+if ready status; then
+  check_true "T22: the log says what the health check covers" logged status \
+    "Health check: MetaTrader, the desktop, the trade server, Algo Trading and the EAs (MT_HEALTH=trading)."
+  # A session from before the start, then 100 MB of tick warnings: the restart must skip them all.
+  journal status 30 Terminal "MetaTrader 5 x64 build 6000 started for MetaQuotes Ltd."
+  journal status 30 Network "'12345678': authorized on MetaQuotes-Demo through Access Point US 1"
+  journal status 30 Experts "expert OldEA (EURUSD,H1) loaded successfully"
+  docker exec -u abc "$run-status" /usr/bin/python3 -I -c '
+import sys, time
+line = "QQ\t0\t00:00:01.000\tTicks\told tick EURUSD (tick: 1.00000 00:00:00, last: 1.00000 00:00:01) 0/0\r\n"
+with open(sys.argv[1] + "/" + time.strftime("%Y%m%d") + ".log", "ab") as f:
+    f.write(line.encode("utf-16-le") * (100 * 2**20 // (2 * len(line))))' "$mt_logs"
+  docker restart "$run-status" > /dev/null
+  if ready status; then
+    check "T22: the status folder belongs to the desktop user only" "700 abc" \
+      "$(docker exec "$run-status" stat -c '%a %U' /run/mt/status)"
+    docker exec -d -u abc "$run-status" bash -c "$fake_mt"
+    sleep 1
+    started_ms="$(date +%s%3N)"
+    check "T22: after a restart, the journal's earlier lines are skipped" \
+      "0 ok: MetaTrader is running, the desktop answers, MetaTrader is starting" "$(healthcheck status)"
+    check_true "T22: ...without reading the 100 MB before the start (under 3 s)" \
+      test $(($(date +%s%3N) - started_ms)) -lt 3000
+    journal status 3 Terminal "MetaTrader 5 x64 build 6363 started for MetaQuotes Ltd."
+    journal status 3 Network "'12345678': authorized on MetaQuotes-Demo through Access Point US 1 (ping: 86.65 ms, build 6363)"
+    journal status 3 Network "'12345678': trading has been enabled, demo account - hedging mode"
+    journal status 3 Experts "expert MyEA (EURUSD,H1) loaded successfully"
+    check "T22: connected, without a word on Algo Trading" \
+      "1 Algo Trading's state is unknown: no toggle in the journal, and Config/common.ini can't be read. Details: mt status" \
+      "$(trading status trading)"
+    journal status 2 Experts "automated trading is enabled"
+    check "T22: connected, Algo Trading on, an EA loaded" \
+      "0 ok: MetaTrader is running, the desktop answers, the trade server is connected, Algo Trading is on, 1 EA loaded" \
+      "$(healthcheck status)"
+    report="$(docker exec "$run-status" mt status 2>&1 || true)"
+    check_true "T22: mt status names the server" grep -q '^Trade server  connected to MetaQuotes-Demo since ' <<< "$report"
+    check_true "T22: mt status lists the EA" grep -q '^EAs  *MyEA (EURUSD,H1)$' <<< "$report"
+    check_true "T22: mt status gives the health check's verdict" grep -q '^Health check  trading: healthy$' <<< "$report"
+    check "T22: mt status --json" True "$(docker exec "$run-status" sh -c \
+      'mt status --json | /usr/bin/python3 -I -c "import json, sys; print(json.load(sys.stdin)[\"health\"][\"healthy\"])"' 2>&1 || true)"
+    rc=0
+    docker exec -u www-data "$run-status" mt status > /dev/null 2>&1 || rc=$?
+    check "T22: mt status is refused to other users" 1 "$rc"
+    journal status 0 Network "'12345678': connection to MetaQuotes-Demo lost" ""
+    check "T22: a line MetaTrader is still writing waits" "0 the trade server is connected" "$(trading status connected)"
+    docker exec -u abc "$run-status" bash -c \
+      'printf "\r\n" | iconv -f UTF-8 -t UTF-16LE >> "$1/$(date +%Y%m%d).log"' _ "$mt_logs"
+    check "T22: ...and counts once complete: disconnected, still within the 10 minutes" \
+      "0 the trade server is reconnecting (disconnected less than a minute ago)" "$(trading status connected)"
+    journal status 0 Network "'12345678': authorized on MetaQuotes-Demo through Access Point EU 2"
+    journal status 11 Network "'12345678': connection to MetaQuotes-Demo lost"
+    check_true "T22: disconnected for 11 minutes" \
+      grep -q '^1 the trade server has been disconnected for 11 min (since ' <<< "$(trading status connected)"
+    journal status 0 Network "'12345678': authorized on MetaQuotes-Demo through Access Point US 1"
+    journal status 0 Network "'12345678': trading has been disabled - investor mode"
+    check "T22: the account's trading disabled" \
+      "1 the account's trading is disabled (investor mode). Details: mt status" "$(trading status connected)"
+    journal status 0 Network "'12345678': trading has been enabled, demo account - hedging mode"
+    journal status 0 Experts "automated trading is disabled because the account has been changed"
+    check_true "T22: Algo Trading off" grep -q '^1 Algo Trading is off (since ' <<< "$(trading status trading)"
+    check "T22: ...which MT_HEALTH=connected ignores" "0 the trade server is connected" "$(trading status connected)"
+    journal status 0 Experts "automated trading is enabled"
+    journal status 0 Experts "expert MyEA (EURUSD,H1) removed"
+    check "T22: no EA loaded, through the container's health check" \
+      "1 no EA is loaded. Details: mt status" "$(healthcheck status)"
+    journal status 11 Terminal "MetaTrader 5 x64 build 6363 started for MetaQuotes Ltd."
+    check "T22: no login for 11 minutes after a start" \
+      "1 no login to the trade server since MetaTrader started, 11 min ago. Details: mt status" \
+      "$(trading status connected)"
+    journal status 0 Terminal "MetaTrader 5 x64 build 6363 started for MetaQuotes Ltd."
+    journal status 0 Network "'12345678': authorized on MetaQuotes-Demo through Access Point US 1"
+    common_ini status 1
+    check "T22: no EA yet, just after a start" \
+      "0 the trade server is connected, Algo Trading is on, the EAs are loading" "$(trading status trading)"
+    journal status 0 Experts "expert MyEA (EURUSD,H1) loaded successfully"
+    common_ini status none
+    check "T22: Algo Trading off on a new installation, before any toggle" \
+      "1 Algo Trading is off (Config/common.ini). Details: mt status" "$(trading status trading)"
+    common_ini status 0
+    check "T22: Algo Trading off in Config/common.ini, before any toggle" \
+      "1 Algo Trading is off (Config/common.ini). Details: mt status" "$(trading status trading)"
+    common_ini status 1
+    check "T22: ...and on" "0 the trade server is connected, Algo Trading is on, 1 EA loaded" "$(trading status trading)"
+    journal status 0 Experts $'expert Evil\e[2JEA (EURUSD,M5) loaded successfully'
+    check "T22: mt status prints EA names without control characters" 0 \
+      "$(docker exec "$run-status" mt status 2>&1 | grep -c $'\e' || true)"
+    journal status 11 Network "'12345678': connection to MetaQuotes-Demo lost"
+    journal status 0 Network "'12345678': authorized on MetaQuotes-Demo through Access Point US 1" $'\r\n' 1
+    check "T22: the next day's journal file is read" "0 the trade server is connected" "$(trading status connected)"
+    check "T22: no health line shows the login or the server" 0 \
+      "$(printf '%s\n' "${health_lines[@]}" | grep -c -E '12345678|MetaQuotes-Demo' || true)"
+  fi
+fi
+docker rm -f "$run-status" > /dev/null
 
 echo "TRUSTED_PROXIES (T3, T4)"
 start "$net" proxies "${with_password[@]}" -e "TRUSTED_PROXIES=$(ip_of probe)"
