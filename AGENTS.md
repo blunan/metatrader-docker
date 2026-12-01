@@ -30,7 +30,7 @@
   - `canary.sh`: installs and starts MetaTrader in a fresh container (needs internet).
   - `compose.dev.yaml`: overlay for a development container (project `mt-dev`, port 3201).
 - `docs/`, `overrides/`, `mkdocs.yml`: documentation site (Material for MkDocs); `overrides/` adds its search and link-preview metadata.
-- `.github/workflows/`: `image.yml` (image CI), `canary.yml` (weekly MetaTrader install), `docs.yml` (documentation), `release.yml` (release-please).
+- `.github/workflows/`: `image.yml` (image CI), `canary.yml` (weekly MetaTrader install), `docs.yml` (documentation), `release.yml` (release-please), `hub-readme.yml` (README.md as the Docker Hub overview).
 - `renovate.json`: dependency update policy.
 - `release-please-config.json`, `.release-please-manifest.json`, `CHANGELOG.md`: release automation; see [Versions and releases](#versions-and-releases).
 - `.dockerignore`, `.trivyignore.yaml`: build context exclusions and documented vulnerability exceptions.
@@ -287,6 +287,8 @@ Do not assume host Python and Wine Python share the same packages or runtime env
 
 `.github/workflows/canary.yml` runs `tests/canary.sh` weekly, on PRs labeled `manual-test` and on changes to the canary. It builds from the checkout, never from GHCR, and isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge.
 
+`.github/workflows/hub-readme.yml` publishes `README.md` as the Docker Hub overview when it changes on `main`.
+
 The documentation workflow independently validates documentation. Releases are described in [Versions and releases](#versions-and-releases).
 
 Preserve:
@@ -359,6 +361,7 @@ In this repository:
 - **Badges:** one per line, in this order: CI status of each required check, latest release, docs site, license, then compatibility and stack. shields.io, lowercase labels (acronyms excepted), the product's logo where shields has one, ranges or majors rather than exact versions.
 - **Links:** absolute URLs for docs pages, repository files and images, so the README works wherever it's shown.
 - **Sync:** when a README section changes, update the docs page it summarizes in the same change.
+- **Docker Hub:** `hub-readme.yml` publishes README.md as the Docker Hub overview on every `main` change. Docker Hub caps it at 25,000 characters, and GitHub alerts become bold labels there.
 
 Keep the README quick start synchronized with `compose.yaml`.
 
