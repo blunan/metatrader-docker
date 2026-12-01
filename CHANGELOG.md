@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.0](https://github.com/blunan/metatrader-docker/compare/v2.2.0...v2.3.0) (2026-12-01)
+
+
+### Features
+
+* add a headless image ([#78](https://github.com/blunan/metatrader-docker/issues/78)) ([f6dbe1e](https://github.com/blunan/metatrader-docker/commit/f6dbe1e460b3f633742c7f45a798b39ea55ec6e3))
+
 ## [2.2.0](https://github.com/blunan/metatrader-docker/compare/v2.1.1...v2.2.0) (2026-12-01)
 
 
