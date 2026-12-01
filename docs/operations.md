@@ -50,7 +50,7 @@ Each build also comes as a headless image: the same MetaTrader, Wine and `/confi
 
 | | Desktop image | Headless image |
 |---|---|---|
-| Tags | `latest`, `2026.12`, `2026.12.0` | `headless`, `2026.12-headless`, `2026.12.0-headless` |
+| Tags | `latest`, `2026.12`, `2026.12.6` | `headless`, `2026.12-headless`, `2026.12.6-headless` |
 | Size | About 5.5 GB | About 2.3 GB |
 | Memory, with one EA | About 490 MiB | About 350 MiB |
 | Listens | HTTPS, on port 3001 | Nothing |
@@ -66,7 +66,7 @@ To lock an account down:
     ```yaml
     services:
       metatrader-docker:
-        image: ghcr.io/blunan/metatrader-docker:2026.12.0-headless
+        image: ghcr.io/blunan/metatrader-docker:2026.12.6-headless
         container_name: metatrader-docker
         restart: unless-stopped
         stop_grace_period: 30s
@@ -87,7 +87,7 @@ To lock an account down:
 To change anything, switch back the same way: the desktop tag of the same build, with `ports`, `FILE__PASSWORD` and `secrets` back in.
 
 - **One container per `/config`:** stop one image's container before you start the other's. Two MetaTraders on one account place every trade twice and overwrite each other's files.
-- **Same build:** switch between the two tags of one build, such as `2026.12.0` and `2026.12.0-headless`. They hold the same Wine and scripts.
+- **Same build:** switch between the two tags of one build, such as `2026.12.6` and `2026.12.6-headless`. They hold the same Wine and scripts.
 - **Unseen dialogs:** a dialog MetaTrader opens stays open, and nobody answers it. `mt status` and the [health check](#health-check) tell you whether it's still trading.
 - **A new `/config`:** the headless image installs MetaTrader on it, but nothing can log it in. Start on the desktop image.
 - **Left-over settings:** a password, or another setting only the desktop reads, does nothing here: the log names it at every start (see [On the headless image](settings.md#on-the-headless-image)).
@@ -120,7 +120,7 @@ MetaTrader starts a journal file each day, `data/.wine/drive_c/Program Files/Met
     - Month tags (e.g. `2026.11`): the month's most recent build. A month tag stops moving when the month ends.
     - Build tags (e.g. `2026.11.0`): one fixed tag per build, counting from 0 each month. They never move, so pin one for a live account.
     - Commit tags (`sha-<commit>`): a commit's first build.
-    - Headless tags: each tag above with `-headless` added (`2026.11.0-headless`), and `headless` for `latest`. Both images of a build share its number (see [Lockdown](#lockdown)).
+    - Headless tags: each tag above with `-headless` added (`2026.12.6-headless`), and `headless` for `latest`. Both images of a build share its number (see [Lockdown](#lockdown)).
     - Months have no leading zero (`2026.9.0`), so the tags are valid SemVer and update tools order them on their own. To keep an update tool on one kind of tag, give it a pattern: `^\d{4}\.\d{1,2}\.\d+$` for build tags, `^\d{4}\.\d{1,2}$` for month tags.
     - Images up to 1.1.9 were also tagged by day (e.g. `20261019.1`). Those tags stay in the registry but get no new builds: move to a build or month tag.
 - **Rollbacks:** Pin the previous build tag instead of `latest`.
