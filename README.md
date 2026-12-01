@@ -33,6 +33,7 @@ Runs under WineHQ staging on [linuxserver.io's Selkies desktop](https://github.c
 - 📂 **Custom EA directory** — mount host directories into MetaTrader under `MQL5/<section>/Mounted`.
 - 🐍 **Optional Python** — set `MT_PYTHON=true` to install Windows Python and MetaQuotes' `MetaTrader5` package for Python scripting.
 - 💾 **Graceful shutdown** — saves charts and settings across stops; automatically relaunches on unexpected exit.
+- 🩺 **Trading status** — opt-in `MT_HEALTH=trading` turns the container unhealthy when MetaTrader stays offline, Algo Trading is off, or no EA is loaded; `mt status` shows the details.
 
 > [!NOTE]
 > Not affiliated with or endorsed by MetaQuotes or Microsoft.

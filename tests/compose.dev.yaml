@@ -12,6 +12,7 @@ services:
     environment:
       TITLE: MetaTrader dev
       MT_PYTHON: ${MT_PYTHON:-}                # empty: off
+      MT_HEALTH: ${MT_HEALTH:-}                # empty: running
     volumes:
       - ./dev/data:/config
       - ./dev/ea:/mql5

@@ -17,7 +17,7 @@ tests/access.sh
 
 - `docker build --build-arg STRIP_WINE_DEBUG=false`: Retains Wine debug symbols for crash backtraces (adds ~1 GB).
 - `docker build --build-arg WINE_VERSION=<version>`: Installs custom WineHQ staging release (e.g. `11.20~trixie-1`).
-- `tests/access.sh`: Validates access controls, refusals, origins, TLS certificates, ports, and Authenticode verification (including spoofed signer names and Docker seccomp checks). Offline and leaves no artifacts. Add `--host` to test host networking (binds `127.0.0.1:3911`).
+- `tests/access.sh`: Validates access controls, refusals, origins, TLS certificates, ports, and Authenticode verification (including spoofed signer names and Docker seccomp checks), and the trading status in the health check against made-up journals. Offline and leaves no artifacts. Add `--host` to test host networking (binds `127.0.0.1:3911`).
 - **Firewall egress:** If building behind a firewall restricting outbound egress, ensure endpoints listed under `Build` in [What the container connects to](verify.md#what-the-container-connects-to) are allowed.
 - `tests/compose.dev.yaml`: Runs a local development container on port 3201 alongside existing deployments:
 
@@ -26,7 +26,7 @@ tests/access.sh
     docker compose -f compose.yaml -f tests/compose.dev.yaml up -d
     ```
 
-    Prefix with `MT_PYTHON=true` to provision Python.
+    Prefix with `MT_PYTHON=true` to provision Python, or `MT_HEALTH=trading` to check the trading status.
 
 - `tests/python.sh`: Verifies Python IPC connection and port isolation against a running container logged into an account.
 - `tests/canary.sh`: Installs and starts MetaTrader in a fresh container, as a first-time user would: both installer signatures, the health check, 5 minutes without a restart, a screenshot, and a clean restart. Needs internet access and takes about 15 minutes; it can't log in, so it doesn't cover trading. Set `CANARY_OUT` to keep the log and screenshot.

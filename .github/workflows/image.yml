@@ -127,7 +127,7 @@ jobs:
           jq -r '.[]' <<< "$layers"
           echo "layers=$layers" >> "$GITHUB_OUTPUT"
 
-      - name: Access tests (T1–T21)
+      - name: Access tests (T1–T22)
         if: steps.changes.outputs.image == 'true'
         run: tests/access.sh --host metatrader-docker:ci
 
