@@ -15,7 +15,7 @@
 ![Debian 13 trixie](https://img.shields.io/badge/debian-13%20trixie-A81D33?logo=debian&logoColor=white)
 ![Python 3.14](https://img.shields.io/badge/python-3.14-3776AB?logo=python&logoColor=white)
 
-**MetaTrader in your browser.** Run the MetaTrader 5 terminal and MetaEditor in a lightweight Linux desktop container accessible from any browser: charts, Expert Advisors (EAs), MetaEditor, and Strategy Tester. One container runs one trading account.
+**MetaTrader 5, 24/7, in a hardened container.** Run MetaTrader 5 and MetaEditor around the clock on your own Linux server, secure by default, and open them from any browser: charts, Expert Advisors (EAs), MetaEditor, and Strategy Tester. One container runs one trading account.
 
 Runs under WineHQ staging on [linuxserver.io's Selkies desktop](https://github.com/linuxserver/docker-baseimage-selkies) (Debian 13).
 
@@ -58,7 +58,7 @@ Keep the password in your password manager (`sudo cat secrets/password` to view)
 **2. Save this as `compose.yaml`** in the same folder:
 
 ```yaml
-# MetaTrader in Docker: MetaTrader in your browser, one container for one trading account.
+# MetaTrader in Docker: MetaTrader 5, 24/7, in a hardened container. One container per trading account.
 services:
   metatrader-docker:
     image: ghcr.io/blunan/metatrader-docker:latest    # or a fixed build, e.g. :2026.11.0

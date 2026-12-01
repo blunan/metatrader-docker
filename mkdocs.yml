@@ -1,6 +1,6 @@
 # MkDocs configuration for https://metatrader-docker.blunan.com/.
 site_name: MetaTrader in Docker
-site_description: MetaTrader in your browser, in a hardened container.
+site_description: MetaTrader 5, 24/7, in a hardened container.
 site_url: https://metatrader-docker.blunan.com/
 repo_url: https://github.com/blunan/metatrader-docker
 repo_name: blunan/metatrader-docker
