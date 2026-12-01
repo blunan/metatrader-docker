@@ -323,7 +323,7 @@ for probe in probe probe2; do
     --entrypoint sleep "$image" infinity > /dev/null
 done
 
-echo "T1, T10, T22: settings that must stop the container"
+echo "T1, T10, T22, T23: settings that must stop the container"
 refused "T1: no password" "no password"
 refused "T1: 8 characters" "shorter than 12 characters" \
   -v "$tmp/short:/run/secrets/password:ro" -e FILE__PASSWORD=/run/secrets/password
@@ -353,6 +353,11 @@ refused "T10: SELKIES_FILE_TRANSFERS=off" "SELKIES_FILE_TRANSFERS must be" "${wi
 refused "T10: SELKIES_FILE_TRANSFERS=none|locked" "SELKIES_FILE_TRANSFERS must be" "${with_password[@]}" -e 'SELKIES_FILE_TRANSFERS=none|locked'
 refused "T10: SELKIES_CLIPBOARD_ENABLED=off" "SELKIES_CLIPBOARD_ENABLED must be" "${with_password[@]}" -e SELKIES_CLIPBOARD_ENABLED=off
 refused "T22: MT_HEALTH=bogus" "MT_HEALTH must be running, connected or trading" "${with_password[@]}" -e MT_HEALTH=bogus
+refused "T23: MT_LOG_COMPRESS_DAYS=0" "MT_LOG_COMPRESS_DAYS must be a whole number of days" "${with_password[@]}" -e MT_LOG_COMPRESS_DAYS=0
+refused "T23: MT_LOG_DELETE_DAYS=forever" "MT_LOG_DELETE_DAYS must be a whole number of days" "${with_password[@]}" -e MT_LOG_DELETE_DAYS=forever
+refused "T23: MT_LOG_DELETE_DAYS=4000" "MT_LOG_DELETE_DAYS must be a whole number of days" "${with_password[@]}" -e MT_LOG_DELETE_DAYS=4000
+refused "T23: deletion no later than compression" "MT_LOG_DELETE_DAYS must be more than MT_LOG_COMPRESS_DAYS" "${with_password[@]}" \
+  -e MT_LOG_COMPRESS_DAYS=30 -e MT_LOG_DELETE_DAYS=30
 refusals_checked
 
 echo "The installers' signature check"
@@ -393,7 +398,7 @@ check_true "Signature check: \"Spoof/O=MetaQuotes Ltd\" as the common name is re
 check_true "Signature check: ...because the signer's organisation is Spoof Ltd" grep -qF \
   "REFUSED: spoofed.exe has a valid signature, but not from MetaQuotes Ltd" <<< "$out"
 
-echo "Defaults (T2, T3, T5-T8, T13, T14, T16, T17, T19-T22)"
+echo "Defaults (T2, T3, T5-T8, T13, T14, T16, T17, T19-T23)"
 start "$net" main "${with_password[@]}"
 if ready main; then
   t="$run-main:3001"
@@ -501,6 +506,10 @@ if ready main; then
   check_true "MT_PYTHON unset: the log says Python: off" logged main "Python: off."
   check_true "T22: MT_HEALTH unset: the log says the health check covers MetaTrader and the desktop" \
     logged main "Health check: MetaTrader and the desktop."
+  check_true "T23: MT_LOG_* unset: the log says the journal is kept as it is" \
+    logged main "MetaTrader's journal: kept, every day of it, as MetaTrader leaves it."
+  check "T23: MT_LOG_* unset: the upkeep service only sleeps" "sleep infinity" \
+    "$(docker exec "$run-main" sh -c 'tr "\\0" " " < /proc/$(s6-svstat -p /run/service/svc-mt-journal)/cmdline' | sed 's/ $//')"
   check "the first install is marked as under way" yes \
     "$(docker exec "$run-main" sh -c '[ -f /config/.wine/.installing ] && echo yes || echo no')"
   if (( failures > failures_before )); then
@@ -647,6 +656,64 @@ with open(sys.argv[1] + "/" + time.strftime("%Y%m%d") + ".log", "ab") as f:
   fi
 fi
 docker rm -f "$run-status" > /dev/null
+
+echo "Journal upkeep (T23)"
+# A clock near noon again: the days' ages mustn't change while the test runs.
+noon=$(((12 - 10#$(date -u +%H) + 36) % 24 - 12))
+start "$net" journal "${with_password[@]}" -e MT_LOG_COMPRESS_DAYS=2 -e MT_LOG_DELETE_DAYS=5 -e "TZ=NOON$((-noon))"
+if ready journal; then
+  check_true "T23: the log says what's compressed and deleted" logged journal \
+    "MetaTrader's journal: compressed after 2 days (MT_LOG_COMPRESS_DAYS), deleted after 5 days (MT_LOG_DELETE_DAYS)."
+  # Days 3, 4, 6 and 8 back; day 7 already compressed; day 4's compression cut short; day 9 a link.
+  # Day 3 is the newest file at the restart, so the status reader's cursor stays in it.
+  docker exec -u abc "$run-journal" bash -c '
+    mkdir -p "$1" && cd "$1"
+    day() { date -d "-$1 day" +%Y%m%d; }
+    for n in 3 4 6 8; do
+      { printf "\377\376"; printf "QQ\t0\t10:00:00.000\tTerminal\tday %s\r\n" "$n" | iconv -f UTF-8 -t UTF-16LE; } > "$(day "$n").log"
+    done
+    printf old > "$(day 7).log.gz"
+    printf partial > "$(day 4).log.gz.tmp"
+    printf target > /config/journal-link-target
+    ln -s /config/journal-link-target "$(day 9).log"' _ "$mt_logs"
+  day4_sum="$(docker exec "$run-journal" bash -c 'md5sum < "$1/$(date -d "-4 day" +%Y%m%d).log"' _ "$mt_logs")"
+  docker restart "$run-journal" > /dev/null
+  if ready journal && until_logged journal "[mt-journal] Deleted 3 journal files older than 5 days."; then
+    # present <days back> <suffix>: "yes" when that day's file exists.
+    present() {
+      docker exec "$run-journal" bash -c '[[ -e "$1/$(date -d "-$2 day" +%Y%m%d)$3" || -L "$1/$(date -d "-$2 day" +%Y%m%d)$3" ]] && echo yes || echo no' \
+        _ "$mt_logs" "$1" "$2"
+    }
+    check_true "T23: the start's pass logs what it compressed" logged journal \
+      "[mt-journal] Compressed 1 journal file older than 2 days"
+    check "T23: day 4 is compressed, its leftover redone" "yes no no" \
+      "$(present 4 .log.gz) $(present 4 .log) $(present 4 .log.gz.tmp)"
+    check "T23: ...and holds the same journal" "$day4_sum" \
+      "$(docker exec "$run-journal" bash -c '/usr/bin/python3 -I -c "import gzip, sys; sys.stdout.buffer.write(gzip.open(sys.argv[1]).read())" \
+        "$1/$(date -d "-4 day" +%Y%m%d).log.gz" | md5sum' _ "$mt_logs")"
+    check "T23: days past MT_LOG_DELETE_DAYS are deleted, compressed or not" "no no no" \
+      "$(present 6 .log) $(present 7 .log.gz) $(present 8 .log)"
+    check "T23: the status reader's file stays as it is, though past MT_LOG_COMPRESS_DAYS" "yes no" \
+      "$(present 3 .log) $(present 3 .log.gz)"
+    check "T23: a link named like a journal file stays, and so does its target" "link target" \
+      "$(docker exec "$run-journal" bash -c '[[ -L "$1/$(date -d "-9 day" +%Y%m%d).log" ]] && printf "link "; cat /config/journal-link-target' _ "$mt_logs")"
+    check "T23: the upkeep runs as the desktop user" abc \
+      "$(docker exec "$run-journal" sh -c 'ps -o user= -p "$(s6-svstat -p /run/service/svc-mt-journal)"')"
+    # Today's and yesterday's files appear; the next pass lets the reader catch up to them first.
+    docker exec -u abc "$run-journal" bash -c '
+      cd "$1"
+      for n in 1 0; do
+        { printf "\377\376"; printf "QQ\t0\t10:00:00.000\tTerminal\tday %s\r\n" "$n" | iconv -f UTF-8 -t UTF-16LE; } \
+          > "$(date -d "-$n day" +%Y%m%d).log"
+      done' _ "$mt_logs"
+    docker exec -u abc "$run-journal" /usr/bin/python3 -I /opt/mt/journal-upkeep.py > /dev/null
+    check "T23: once the reader moved on, day 3 is compressed; yesterday and today stay" "yes yes yes" \
+      "$(present 3 .log.gz) $(present 1 .log) $(present 0 .log)"
+  else
+    fail "T23: the start's pass didn't log its deletions"
+  fi
+fi
+docker rm -f "$run-journal" > /dev/null
 
 echo "TRUSTED_PROXIES (T3, T4)"
 start "$net" proxies "${with_password[@]}" -e "TRUSTED_PROXIES=$(ip_of probe)"

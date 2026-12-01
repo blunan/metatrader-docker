@@ -57,6 +57,8 @@ One container runs one trading account. For another, repeat the [quick start](qu
 | `MT_PYTHON` | off | `true` installs Windows Python 3.14 and verified `MetaTrader5` / `numpy` wheels into `/config` at startup (see [Python](using.md#python)). |
 | `MT_AI_AGENTS` | off | `true` enables loopback MCP agent servers in MetaTrader and MetaEditor (see [MetaTrader's AI-agent servers](verify.md#metatraders-ai-agent-servers)). |
 | `MT_HEALTH` | `running` | What turns the container `unhealthy`: `running` (MetaTrader and the desktop), `connected` (also 10 minutes without the trade server, or the account's trading disabled) or `trading` (also Algo Trading off, or no EA loaded). See [Health check](operations.md#health-check). |
+| `MT_LOG_COMPRESS_DAYS` | off | Gzips MetaTrader's journal files more than this many days old, 1 to 3650. See [MetaTrader's journal](operations.md#metatraders-journal). |
+| `MT_LOG_DELETE_DAYS` | off | Deletes MetaTrader's journal files more than this many days old, compressed or not: 1 to 3650, and more than `MT_LOG_COMPRESS_DAYS` when both are set. |
 
 ## Reverse proxy, VPN and host networking
 
@@ -112,7 +114,7 @@ The container halts immediately with `[mt-access] REFUSED:` when configured with
 - Mismatched, unreadable, or incomplete certificates in `/config/ssl`.
 - Container runs in privileged mode (`privileged: true` or `cap_add: SYS_ADMIN`), or Docker socket is mounted.
 - Base image development or unsupported streaming modes (`DEV_MODE`, `PIXELFLUX_WAYLAND=true`, `SELKIES_MODE=webrtc`, `SELKIES_ENABLE_DUAL_MODE=true`, `SELKIES_COMPUTER_USE_BIND`).
-- Invalid values for `CUSTOM_HTTPS_PORT`, `CUSTOM_USER`, `SUBFOLDER`, `LISTEN_ADDRESS`, `SELKIES_FILE_TRANSFERS`, `SELKIES_CLIPBOARD_ENABLED`, or `MT_HEALTH`.
+- Invalid values for `CUSTOM_HTTPS_PORT`, `CUSTOM_USER`, `SUBFOLDER`, `LISTEN_ADDRESS`, `SELKIES_FILE_TRANSFERS`, `SELKIES_CLIPBOARD_ENABLED`, `MT_HEALTH`, `MT_LOG_COMPRESS_DAYS`, or `MT_LOG_DELETE_DAYS`, or `MT_LOG_DELETE_DAYS` no more than `MT_LOG_COMPRESS_DAYS`.
 
 ## Warned about
 
