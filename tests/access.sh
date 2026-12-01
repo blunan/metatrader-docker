@@ -23,8 +23,10 @@ key='dGhlIHNhbXBsZSBub25jZQ=='
 passes=0
 failures=0
 
+# Every 'docker rm' here takes -v: the base image declares /config a volume, so each container
+# gets an anonymous one, which would otherwise stay behind on the machine (a few GB per run).
 cleanup() {
-  docker ps -aq --filter "name=^$run-" | xargs -r docker rm -f > /dev/null 2>&1 || true
+  docker ps -aq --filter "name=^$run-" | xargs -r docker rm -f -v > /dev/null 2>&1 || true
   docker network rm "$net" > /dev/null 2>&1 || true
   rm -rf "$tmp"
 }
@@ -144,7 +146,7 @@ refusals_checked() {
     else
       fail "$description: state '$state', reason '${reason:-none}'"
     fi
-    docker rm -f "$name" > /dev/null 2>&1 || true
+    docker rm -f -v "$name" > /dev/null 2>&1 || true
   done
   refusals=()
 }
@@ -555,7 +557,7 @@ if ready main; then
     check_true "T20: the log says so" logged main "[mt-cert] Replaced the base image's certificate"
   fi
 fi
-docker rm -f "$run-main" > /dev/null
+docker rm -f -v "$run-main" > /dev/null
 
 echo "Trading status in the health check (T22)"
 # A time zone that puts the container's clock near noon, so lines dated minutes ago never fall
@@ -655,7 +657,7 @@ with open(sys.argv[1] + "/" + time.strftime("%Y%m%d") + ".log", "ab") as f:
       "$(printf '%s\n' "${health_lines[@]}" | grep -c -E '12345678|MetaQuotes-Demo' || true)"
   fi
 fi
-docker rm -f "$run-status" > /dev/null
+docker rm -f -v "$run-status" > /dev/null
 
 echo "Journal upkeep (T23)"
 # A clock near noon again: the days' ages mustn't change while the test runs.
@@ -713,7 +715,7 @@ if ready journal; then
     fail "T23: the start's pass didn't log its deletions"
   fi
 fi
-docker rm -f "$run-journal" > /dev/null
+docker rm -f -v "$run-journal" > /dev/null
 
 echo "TRUSTED_PROXIES (T3, T4)"
 start "$net" proxies "${with_password[@]}" -e "TRUSTED_PROXIES=$(ip_of probe)"
@@ -726,7 +728,7 @@ if ready proxies; then
   check_true "T4: the listed proxy's X-Forwarded-For is logged" logged proxies "forwarded=203.0.113.7"
   check "T3: nothing on port 3000" 000 "$(code "http://$run-proxies:3000/")"
 fi
-docker rm -f "$run-proxies" > /dev/null
+docker rm -f -v "$run-proxies" > /dev/null
 
 echo "File transfers on (T18), SELKIES_ENABLE_BASIC_AUTH empty (T19), a certificate near its expiry (T20)"
 start "$net" files "${with_password[@]}" -e SELKIES_FILE_TRANSFERS=true -e SELKIES_ENABLE_BASIC_AUTH=
@@ -758,7 +760,7 @@ if ready files; then
     check_true "T20: the log says so" logged files "[mt-cert] Renewed the desktop's own certificate"
   fi
 fi
-docker rm -f "$run-files" > /dev/null
+docker rm -f -v "$run-files" > /dev/null
 
 echo "Uploads with the EA folder mounted (T18)"
 # Mode 0777 allows container user (UID 1000) access regardless of host UID.
@@ -769,7 +771,7 @@ if ready files-ro; then
     "FILE_MANAGER_PATH=/config/.wine/drive_c/Program Files/MetaTrader 5/MQL5/Experts" \
     "$(selkies_env files-ro '^FILE_MANAGER_PATH=')"
 fi
-docker rm -f "$run-files-ro" > /dev/null
+docker rm -f -v "$run-files-ro" > /dev/null
 start "$net" files-ea "${with_password[@]}" -e SELKIES_FILE_TRANSFERS=true -v "$tmp/mql5:/mql5"
 if ready files-ea; then
   t="$run-files-ea:3001"
@@ -784,7 +786,7 @@ if ready files-ea; then
   # Clean up test files created by desktop user.
   docker exec "$run-files-ea" find /mql5 -mindepth 1 -delete
 fi
-docker rm -f "$run-files-ea" > /dev/null
+docker rm -f -v "$run-files-ea" > /dev/null
 
 echo "CUSTOM_PORT, PASSWORD and FILE_MANAGER_PATH (T3, warnings)"
 start "$net" plain -e CUSTOM_PORT=3000 -e "PASSWORD=$password" -e FILE_MANAGER_PATH=/config/uploads
@@ -798,7 +800,7 @@ if ready plain; then
     "FILE_MANAGER_PATH is no longer read (removed in 2.0.0)"
   check "the login works with PASSWORD" 200 "$(code -u "$user:$password" "https://$run-plain:3001/")"
 fi
-docker rm -f "$run-plain" > /dev/null
+docker rm -f -v "$run-plain" > /dev/null
 
 # tls <name> [openssl s_client options]: returns s_client output for handshake and cipher inspection.
 tls() {
@@ -818,7 +820,7 @@ if ready tls; then
     check_true "T9: still served after a restart" grep -q 'subject=.*CN *= *mt-access-test' <<< "$(tls tls)"
   fi
 fi
-docker rm -f "$run-tls" > /dev/null
+docker rm -f -v "$run-tls" > /dev/null
 
 echo "TLS_CERT_FILE and TLS_KEY_FILE, removed (T9)"
 start "$net" tls-env "${with_password[@]}" \
@@ -831,7 +833,7 @@ if ready tls-env; then
   check_true "T9: they're warned about" logged tls-env \
     "TLS_CERT_FILE and TLS_KEY_FILE are no longer read (removed in 2.0.0)"
 fi
-docker rm -f "$run-tls-env" > /dev/null
+docker rm -f -v "$run-tls-env" > /dev/null
 
 echo "A certificate of your own copied into /config/ssl, and an empty one (T20)"
 start "$net" tls-copy "${with_password[@]}" \
@@ -854,7 +856,7 @@ if ready tls-copy; then
     fi
   fi
 fi
-docker rm -f "$run-tls-copy" > /dev/null
+docker rm -f -v "$run-tls-copy" > /dev/null
 
 echo "A VPN sidecar's network (T11)"
 docker run -d --name "$run-tailnet" --network "$net" --cap-add NET_ADMIN --memory 128m --entrypoint sh "$image" \
@@ -864,7 +866,7 @@ if ready sidecar; then
   check_true "T11: a tailscale0 interface isn't taken for host networking" logged sidecar "Host networking: no"
   check "T11: reachable through the sidecar" 401 "$(code "https://$run-tailnet:3001/")"
 fi
-docker rm -f "$run-sidecar" "$run-tailnet" > /dev/null
+docker rm -f -v "$run-sidecar" "$run-tailnet" > /dev/null
 
 echo "SUBFOLDER=/mt/ (T12), SELKIES_FILE_TRANSFERS=false (T8), MT_PYTHON=true, SELKIES_COMMAND_ENABLED=true (warning)"
 start "$net" sub "${with_password[@]}" -e SUBFOLDER=/mt/ -e SELKIES_FILE_TRANSFERS=false -e MT_PYTHON=true -e SELKIES_COMMAND_ENABLED=true
@@ -884,7 +886,7 @@ if ready sub; then
   check_true "MT_PYTHON=true: four install steps" logged sub "step 1 of 4: creating the Wine prefix"
   check_true "SELKIES_COMMAND_ENABLED=true is warned about" logged sub "WARNING: SELKIES_COMMAND_ENABLED=true"
 fi
-docker rm -f "$run-sub" > /dev/null
+docker rm -f -v "$run-sub" > /dev/null
 
 echo "A seccomp profile that blocks socketcall, as Docker 29.4.2's does"
 start "$net" seccomp --security-opt "seccomp=$tmp/no-socketcall.json" "${with_password[@]}"
@@ -895,7 +897,7 @@ check_true "Seccomp: the first install says Docker 29.4.2's profile stops it" \
 if (( failures > failures_before )); then
   dump_log seccomp
 fi
-docker rm -f "$run-seccomp" > /dev/null
+docker rm -f -v "$run-seccomp" > /dev/null
 
 if [[ "$host_test" == yes ]]; then
   echo "Host networking (T15), on this machine's 127.0.0.1:3911"
@@ -913,7 +915,7 @@ if [[ "$host_test" == yes ]]; then
     check "T15: login on 127.0.0.1:3911" 401 \
       "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 https://127.0.0.1:3911/ || true)"
   fi
-  docker rm -f "$run-host" > /dev/null
+  docker rm -f -v "$run-host" > /dev/null
 fi
 
 echo
