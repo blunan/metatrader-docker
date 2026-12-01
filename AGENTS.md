@@ -22,11 +22,11 @@
 - `compose.yaml`: the canonical deployment configuration.
 - `root/`: files copied into the image.
   - `defaults/`: desktop autostart, menu, and the nginx site template.
-  - `etc/s6-overlay/s6-rc.d/`: s6-overlay init and service units (such as `init-mt-access`, `init-mt-cert`, `init-nginx`, `svc-mt-log`, `mt-stop`).
-  - `opt/mt/`: runtime scripts (`run-terminal.sh`, `stop-terminal.sh`, `healthcheck.sh`, `verify-signature.sh`, `notice.py`, `status.py`), certificates (`certs/`), and Windows Python requirements (`python-requirements.txt`).
+  - `etc/s6-overlay/s6-rc.d/`: s6-overlay init and service units (such as `init-mt-access`, `init-mt-cert`, `init-nginx`, `svc-mt-log`, `svc-mt-journal`, `mt-stop`).
+  - `opt/mt/`: runtime scripts (`run-terminal.sh`, `stop-terminal.sh`, `healthcheck.sh`, `verify-signature.sh`, `notice.py`, `status.py`, `journal-upkeep.py`), certificates (`certs/`), and Windows Python requirements (`python-requirements.txt`).
   - `usr/local/bin/mt`: `mt status`, the trading status that `status.py` reads from MetaTrader's journal (also behind `MT_HEALTH`).
 - `tests/`
-  - `access.sh`: access and security integration tests, and the trading status (T22).
+  - `access.sh`: access and security integration tests, the trading status (T22) and the journal's upkeep (T23).
   - `python.sh`: Python integration tests.
   - `canary.sh`: installs and starts MetaTrader in a fresh container (needs internet).
   - `compose.dev.yaml`: overlay for a development container (project `mt-dev`, port 3201).

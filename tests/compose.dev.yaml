@@ -13,6 +13,8 @@ services:
       TITLE: MetaTrader dev
       MT_PYTHON: ${MT_PYTHON:-}                # empty: off
       MT_HEALTH: ${MT_HEALTH:-}                # empty: running
+      MT_LOG_COMPRESS_DAYS: ${MT_LOG_COMPRESS_DAYS:-}  # empty: never
+      MT_LOG_DELETE_DAYS: ${MT_LOG_DELETE_DAYS:-}      # empty: never
     volumes:
       - ./dev/data:/config
       - ./dev/ea:/mql5

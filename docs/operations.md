@@ -4,7 +4,7 @@ description: Stop, restart, update and back up the metatrader-docker container, 
 
 # Operations and updates
 
-Stop, restart, update and back up the container, bring your MetaTrader data from Windows or another container, check its health, and halt trading fast when you need to.
+Stop, restart, update and back up the container, bring your MetaTrader data from Windows or another container, check its health, keep MetaTrader's journal small, and halt trading fast when you need to.
 
 ## Stopping and restarts
 
@@ -41,6 +41,25 @@ From mildest to most disruptive:
 1. Click **Algo Trading** in the MetaTrader toolbar (halts EA execution; leaves open positions intact).
 2. Stop the container: `docker stop metatrader-docker` (MetaTrader halts; broker retains server-side SL/TP orders).
 3. Manually close positions in MetaTrader or your broker's mobile/web app, then stop the container.
+
+## MetaTrader's journal { #metatraders-journal }
+
+MetaTrader starts a journal file each day, `data/.wine/drive_c/Program Files/MetaTrader 5/logs/YYYYMMDD.log` on the host, and never deletes one. Most days take a few kB, but a day of `Ticks` warnings can pass 400 MB. Two settings, both off by default, keep the folder small:
+
+- **`MT_LOG_COMPRESS_DAYS`:** gzips journal files more than this many days old, about 20 times smaller.
+- **`MT_LOG_DELETE_DAYS`:** deletes journal files more than this many days old, compressed or not. It must be more than `MT_LOG_COMPRESS_DAYS` when both are set.
+
+```yaml
+    environment:
+      MT_LOG_COMPRESS_DAYS: 7
+      MT_LOG_DELETE_DAYS: 90
+```
+
+- **When:** at the container's start, then every hour, at the lowest CPU priority. A 400 MB day takes about 5 seconds.
+- **Never touched:** today's and yesterday's files, and any file the [health check](#health-check)'s status reader hasn't finished reading.
+- **Age:** from the date in the file's name, in the container's time zone (`TZ`).
+- **Compressed days:** they no longer open in MetaTrader's Journal tab. Read one on the host with `zless`.
+- **Before you delete:** the journal's `Trades` lines are your own record of what MetaTrader sent the broker. The broker keeps the account's history either way.
 
 ## Updating the image
 

@@ -169,10 +169,10 @@ COPY root/ /
 COPY --from=osslsigncode /usr/local/bin/osslsigncode /usr/local/bin/osslsigncode
 
 # Validate GTK 3 availability, that osslsigncode finds its libraries, and the syntax of
-# notice.py, file-version.py and status.py.
+# notice.py, file-version.py, status.py and journal-upkeep.py.
 RUN osslsigncode --version && \
     /usr/bin/python3 -I -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' && \
-    for f in /opt/mt/notice.py /opt/mt/file-version.py /opt/mt/status.py; do \
+    for f in /opt/mt/notice.py /opt/mt/file-version.py /opt/mt/status.py /opt/mt/journal-upkeep.py; do \
       /usr/bin/python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" || exit 1; \
     done
 

@@ -1,0 +1,18 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# svc-mt-journal: compresses and deletes old MetaTrader journal files when MT_LOG_COMPRESS_DAYS or
+# MT_LOG_DELETE_DAYS is set: once at start, then every hour, so a new day is handled within the
+# hour, even in a container that runs for weeks. Not part of the health check, which has 5 s:
+# one large day takes several to compress.
+set -euo pipefail
+
+if [[ -z "${MT_LOG_COMPRESS_DAYS:-}" && -z "${MT_LOG_DELETE_DAYS:-}" ]]; then
+  exec sleep infinity
+fi
+if ((EUID == 0)); then
+  exec s6-setuidgid abc "$0"
+fi
+while true; do
+  nice -n 19 /usr/bin/python3 -I /opt/mt/journal-upkeep.py || true
+  sleep 3600
+done
