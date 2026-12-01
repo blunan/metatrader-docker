@@ -204,6 +204,13 @@ dump_log() {
   docker exec "$run-$1" cat /config/log/mt/run-terminal.log 2>&1 | sed 's/^/    /' || true
 }
 
+# host_ss <ss options>: runs ss in the namespace host-network containers share: the host's
+# own on Linux, the VM's on Docker Desktop. Works without ss on the host (macOS has none).
+host_ss() {
+  docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges:true \
+    --entrypoint ss "$image" "$@"
+}
+
 # listeners <name>: returns listening TCP/UDP sockets (hex IP:port), excluding Docker DNS (127.0.0.11).
 listeners() {
   docker exec "$run-$1" sh -c '
@@ -901,13 +908,13 @@ docker rm -f -v "$run-seccomp" > /dev/null
 
 if [[ "$host_test" == yes ]]; then
   echo "Host networking (T15), on this machine's 127.0.0.1:3911"
-  before="$(ss -Hltnu | awk '{ print $1, $5 }' | sort)"
-  abstract_before="$(ss -Hxl | grep -c '@/tmp/.X11-unix' || true)"
+  before="$(host_ss -Hltnu | awk '{ print $1, $5 }' | sort)"
+  abstract_before="$(host_ss -Hxl | grep -c '@/tmp/.X11-unix' || true)"
   docker run -d --name "$run-host" --network host "${hardening[@]}" "${with_password[@]}" \
     -e CUSTOM_HTTPS_PORT=3911 "$image" > /dev/null
   if ready host; then
-    after="$(ss -Hltnu | awk '{ print $1, $5 }' | sort)"
-    abstract_after="$(ss -Hxl | grep -c '@/tmp/.X11-unix' || true)"
+    after="$(host_ss -Hltnu | awk '{ print $1, $5 }' | sort)"
+    abstract_after="$(host_ss -Hxl | grep -c '@/tmp/.X11-unix' || true)"
     check "T15: the only new listener on this machine" "tcp 127.0.0.1:3911" \
       "$(comm -13 <(echo "$before") <(echo "$after") | tr '\n' ' ' | sed 's/ $//')"
     check "T15: no new abstract X socket" "$abstract_before" "$abstract_after"
