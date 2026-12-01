@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# MetaTrader in Docker: MetaTrader in the browser, on linuxserver's Selkies desktop.
+# MetaTrader in Docker: MetaTrader 5, 24/7, in a hardened container, on linuxserver's Selkies desktop.
 
 # osslsigncode, built from its signed source. It parses each downloaded installer before
 # trusting it, and Debian trixie's 2.9 has memory-safety bugs in that code, fixed in 2.12 and
@@ -211,7 +211,7 @@ ARG IMAGE_REVISION=
 ARG IMAGE_CREATED=
 # Override upstream base labels.
 LABEL org.opencontainers.image.title="MetaTrader in Docker" \
-      org.opencontainers.image.description="MetaTrader in the browser: WineHQ staging on linuxserver's Selkies desktop, secure by default. Not affiliated with MetaQuotes or Microsoft." \
+      org.opencontainers.image.description="MetaTrader 5, 24/7, in a hardened container: WineHQ staging on linuxserver's Selkies desktop, opened from any browser. Not affiliated with MetaQuotes or Microsoft." \
       org.opencontainers.image.authors="Brayan Luna" \
       org.opencontainers.image.vendor="Brayan Luna" \
       org.opencontainers.image.licenses="MIT" \

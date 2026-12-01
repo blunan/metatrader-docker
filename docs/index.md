@@ -1,10 +1,10 @@
 ---
-description: Run MetaTrader 5, MetaEditor, Expert Advisors and Strategy Tester in a hardened Linux Docker container that you open in any browser.
+description: Run MetaTrader 5, MetaEditor, Expert Advisors and Strategy Tester 24/7 on your own server, in a hardened Linux Docker container you open from any browser.
 ---
 
 # MetaTrader in Docker
 
-MetaTrader in your browser. Run the MetaTrader 5 terminal and MetaEditor in a lightweight Linux desktop container accessible from any browser: charts, Expert Advisors (EAs), MetaEditor, and Strategy Tester. One container runs one trading account.
+MetaTrader 5, 24/7, in a hardened container. Run MetaTrader 5 and MetaEditor around the clock on your own Linux server, secure by default, and open them from any browser: charts, Expert Advisors (EAs), MetaEditor, and Strategy Tester. One container runs one trading account.
 
 ![MetaTrader 5 on the container desktop, showing Market Watch, the Navigator and a gold chart on a demo account](assets/screenshot.png)
 
