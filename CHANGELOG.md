@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.2.0](https://github.com/blunan/metatrader-docker/compare/v2.1.1...v2.2.0) (2026-12-01)
+
+
+### Features
+
+* compress and delete old MetaTrader journal files (MT_LOG_COMPRESS_DAYS, MT_LOG_DELETE_DAYS) ([#74](https://github.com/blunan/metatrader-docker/issues/74)) ([1237265](https://github.com/blunan/metatrader-docker/commit/1237265386169c05e15f61407624408996164d9b))
+* report broker and EA status in the health check (MT_HEALTH, mt status) ([#72](https://github.com/blunan/metatrader-docker/issues/72)) ([00dae6f](https://github.com/blunan/metatrader-docker/commit/00dae6f2171dcf20caea343b406fe633448a7ab3))
+
 ## [2.1.1](https://github.com/blunan/metatrader-docker/compare/v2.1.0...v2.1.1) (2026-11-30)
 
 
