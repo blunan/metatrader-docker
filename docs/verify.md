@@ -53,7 +53,7 @@ cosign verify ghcr.io/blunan/metatrader-docker@sha256:<digest> \
 
 Pin the verified digest in `compose.yaml` (or `docker run`): `ghcr.io/blunan/metatrader-docker:2026.11.0@sha256:<digest>`.
 
-The headless image is signed by the same workflow: inspect its tag, such as `2026.11.0-headless`, and verify its digest with the same identity.
+The headless image is signed by the same workflow: inspect its tag, such as `2026.12.6-headless`, and verify its digest with the same identity.
 
 The Docker Hub mirror carries the same digest, signed by the same workflow. To pull from it, swap the image name and keep the identity:
 
