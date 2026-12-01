@@ -1,0 +1,82 @@
+# Publishes README.md as the Docker Hub overview of docker.io/blunan/metatrader-docker on main.
+name: hub-readme
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - .github/workflows/hub-readme.yml
+  workflow_dispatch:
+  # No pull_request trigger: a PR has nothing to publish, and the token is main-only.
+
+permissions: {}
+
+concurrency:
+  group: hub-readme
+  cancel-in-progress: false
+
+env:
+  HUB_REPO: blunan/metatrader-docker
+
+jobs:
+  overview:
+    name: Docker Hub overview
+    runs-on: ubuntu-26.04
+    # The docker-hub environment only accepts main, so its token never reaches a PR.
+    environment: docker-hub
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Docker Hub shows GitHub alerts as literal "[!NOTE]": turn each into a bold label on its first line.
+      - name: Convert README.md for Docker Hub
+        working-directory: ${{ runner.temp }}
+        env:
+          README: ${{ github.workspace }}/README.md
+        run: |
+          awk '
+            label != "" && /^> / { print "> **" label ":** " substr($0, 3); label = ""; next }
+            label != ""          { print "> **" label ":**"; label = "" }
+            /^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/ {
+              word = $0; gsub(/^> \[!|\][ \t]*$/, "", word)
+              label = substr(word, 1, 1) tolower(substr(word, 2)); next
+            }
+            { print }
+            END { if (label != "") print "> **" label ":**" }
+          ' "$README" > overview.md
+          # Docker Hub refuses overviews longer than 25,000 characters.
+          chars="$(LC_ALL=C.UTF-8 wc -m < overview.md)"
+          if (( chars > 25000 )); then
+            echo "::error::README.md is $chars characters; Docker Hub accepts at most 25,000."
+            exit 1
+          fi
+
+      - name: Publish the overview
+        working-directory: ${{ runner.temp }}
+        env:
+          HUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
+        run: |
+          # The credentials go to curl on stdin, not in its arguments.
+          if ! jwt="$(jq -n '{identifier: env.HUB_USERNAME, secret: env.HUB_TOKEN}' |
+            curl -fsS -H 'Content-Type: application/json' --data-binary @- https://hub.docker.com/v2/auth/token |
+            jq -er .access_token)"; then
+            echo "::error::Docker Hub login failed. Renew DOCKERHUB_README_TOKEN (Read, Write, Delete scope) in the docker-hub environment, then re-run this workflow."
+            exit 1
+          fi
+          echo "::add-mask::$jwt"
+          # The token reaches curl through a pipe, never its arguments or the disk.
+          jq -n --rawfile d overview.md '{full_description: $d}' |
+            curl -fsS -K <(printf 'header = "Authorization: Bearer %s"\n' "$jwt") -X PATCH \
+              -H 'Content-Type: application/json' --data-binary @- \
+              "https://hub.docker.com/v2/repositories/$HUB_REPO/" > response.json ||
+            { echo "::error::Docker Hub refused the overview. DOCKERHUB_README_TOKEN needs the Read, Write, Delete scope."; exit 1; }
+          if ! jq -e --rawfile d overview.md '(.full_description | rtrimstr("\n")) == ($d | rtrimstr("\n"))' response.json > /dev/null; then
+            echo "::error::Docker Hub stored a different overview than README.md."
+            exit 1
+          fi
+          echo "Published README.md as the overview of [$HUB_REPO](https://hub.docker.com/r/$HUB_REPO)." >> "$GITHUB_STEP_SUMMARY"

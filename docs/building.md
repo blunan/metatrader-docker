@@ -49,6 +49,8 @@ tests/access.sh
 
 On `main`, the workflow pushes the verified image to GHCR and Docker Hub in one push, so both get the same digest, signs it on each with Cosign, and tags it `latest`, a month tag, a build tag and `sha-<commit>` on each (see [Security and verification](verify.md)). The Docker Hub token is an environment secret of `docker-hub`, which only `main` can use. If its login fails, the build still goes to GHCR, and the job fails at the end so you renew the token.
 
+`.github/workflows/hub-readme.yml` publishes `README.md` as the Docker Hub overview whenever it changes on `main`, so the two never drift. It uses its own token, `DOCKERHUB_README_TOKEN` in the same environment, because Docker Hub only lets a token with the Read, Write, Delete scope change the overview, and the push token doesn't need that scope.
+
 `.github/workflows/canary.yml` runs `tests/canary.sh` every Monday at 10:00 Mexico City time (16:00 UTC), on pull requests labeled `manual-test`, and on changes to the canary. It isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge; its log and screenshot are kept as a run artifact for 30 days.
 
 Renovate batches dependency updates into scheduled pull requests (Actions/runners, Wine, Windows Python/packages, and minor/patch bumps). Base image, Wine and Python PRs carry the `manual-test` label, which runs the canary on them. The canary can't log in or install Python, so those PRs still get a check on the development container before merging. Dependencies (`MetaTrader5`, `numpy`) are pinned with SHA-256 hashes in `root/opt/mt/python-requirements.txt`.
