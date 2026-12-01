@@ -75,8 +75,8 @@
       ]
     },
     {
-      "description": "Updates to what's in the image (Dockerfile, build/, root/, root-desktop/) are titled fix(deps), so release-please proposes a patch release. Workflow and tool updates stay chore(deps) and release nothing.",
-      "matchFileNames": ["Dockerfile", "build/**", "root/**", "root-desktop/**"],
+      "description": "Updates to what's in the image (Dockerfile, build/, root/, root-desktop/, root-headless/) are titled fix(deps), so release-please proposes a patch release. Workflow and tool updates stay chore(deps) and release nothing.",
+      "matchFileNames": ["Dockerfile", "build/**", "root/**", "root-desktop/**", "root-headless/**"],
       "semanticCommitType": "fix"
     }
   ],

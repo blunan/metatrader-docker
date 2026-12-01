@@ -2,12 +2,12 @@
 
 ## Project overview
 
-**MetaTrader in Docker** (`metatrader-docker`) runs MetaTrader 5, MetaEditor, Expert Advisors (EAs), and Strategy Tester inside a hardened Linux Docker container. The project targets `linux/amd64` exclusively. The container uses:
+**MetaTrader in Docker** (`metatrader-docker`) runs MetaTrader 5, MetaEditor, Expert Advisors (EAs), and Strategy Tester inside a hardened Linux Docker container. The project targets `linux/amd64` exclusively. One `Dockerfile` builds two images: the desktop image (the default), and a headless image that runs the same MetaTrader on the same `/config` with no desktop and nothing listening. The container uses:
 
 - Debian 13 (trixie).
-- LinuxServer.io Selkies desktop base image.
+- LinuxServer.io Selkies desktop base image (desktop image), or its plain Debian base image (headless image).
 - WineHQ Staging for Windows application compatibility.
-- Nginx for HTTPS access and request validation.
+- Nginx for HTTPS access and request validation (desktop image).
 - s6-overlay for process supervision.
 - Optional Windows Python 3.14 and MetaTrader5 Python integration.
 - Docker Compose for deployment.
@@ -18,7 +18,7 @@
 
 ## Repository map
 
-- `Dockerfile`: the production image.
+- `Dockerfile`: the production images. The `headless` stage, then the desktop stage, last, so `docker build .` builds the desktop image.
 - `build/`: scripts the `Dockerfile` runs through bind mounts, never copied into the image.
   - `install-wine.sh`: the pinned WineHQ Staging release, its signing-key check and the debug-symbol strip.
   - `check-image.sh`: build-time checks, including the pinned root CAs.
@@ -29,12 +29,18 @@
   - `usr/local/bin/mt`: `mt status`, the trading status that `status.py` reads from MetaTrader's journal (also behind `MT_HEALTH`).
 - `root-desktop/`: files for the Selkies desktop, copied over `root/`.
   - `defaults/`: desktop autostart, menu, and the nginx site template.
+  - `etc/mt/image`: `desktop`, which the shared scripts read to tell the images apart.
   - `etc/s6-overlay/s6-rc.d/`: `init-mt-cert`, and the desktop's dependencies for `init-mt-access`, `init-nginx` and `mt-stop`.
   - `opt/mt/notice.py`: the install-progress window.
+- `root-headless/`: files for the headless image, copied over `root/`.
+  - `etc/mt/image`: `headless`.
+  - `etc/asound.conf`: a null sound device, since there's no audio server.
+  - `etc/s6-overlay/s6-rc.d/`: `svc-xvfb` (the X display, no listeners) and `svc-mt` (MetaTrader, restarted by s6), and the headless dependencies for `init-mt-access` and `mt-stop`.
 - `tests/`
   - `access.sh`: access and security integration tests, the trading status (T22) and the journal's upkeep (T23).
+  - `headless.sh`: the headless image's tests: nothing listens, the refusals, the warnings for desktop settings, the startup summary and the health check.
   - `python.sh`: Python integration tests.
-  - `canary.sh`: installs and starts MetaTrader in a fresh container (needs internet).
+  - `canary.sh`: installs and starts MetaTrader in a fresh container, then the headless image on that `/config` (needs internet).
   - `compose.dev.yaml`: overlay for a development container (project `mt-dev`, port 3201).
 - `docs/`, `overrides/`, `mkdocs.yml`: documentation site (Material for MkDocs); `overrides/` adds its search and link-preview metadata.
 - `.github/workflows/`: `image.yml` (image CI), `canary.yml` (weekly MetaTrader install), `docs.yml` (documentation), `release.yml` (release-please), `hub-readme.yml` (README.md as the Docker Hub overview).
@@ -53,10 +59,11 @@ This repository builds an amd64 Docker image, so Docker is the toolchain and the
 
 ### Throwaway containers
 
-Build the image:
+Build the images:
 
 ```sh
 docker build -t metatrader-docker:dev .
+docker build --target headless -t metatrader-docker:dev-headless .
 ```
 
 Access and security tests run container instances on an isolated internal network without internet access, and validate authentication, TLS, origin restrictions, security headers, network exposure, configuration refusals, and installer signature verification. `--host` adds the host-networking tests (on Docker Desktop, turn on host networking first):
@@ -64,6 +71,13 @@ Access and security tests run container instances on an isolated internal networ
 ```sh
 tests/access.sh
 tests/access.sh --host
+```
+
+Headless tests run the same way, and check that nothing listens (TCP, UDP or abstract Unix sockets) with Wine's services running. `--host` checks that host networking adds no listener to the machine:
+
+```sh
+tests/headless.sh
+tests/headless.sh --host
 ```
 
 Python integration tests need the development container with `MT_PYTHON=true`, logged into a MetaTrader account. They validate Python-to-MetaTrader IPC connectivity and check that unexpected network ports are not exposed:
@@ -113,7 +127,7 @@ python3 -m venv .venv
 
 Testing is mandatory for behavior-changing modifications. Run what the change touches:
 
-- **Image components** (`Dockerfile`, `build/`, `root/`, `root-desktop/`): build the image and run `tests/access.sh`.
+- **Image components** (`Dockerfile`, `build/`, `root/`, `root-desktop/`, `root-headless/`): build both images, and run `tests/access.sh` and `tests/headless.sh`.
 - **Shell scripts:** run ShellCheck on all tracked shell scripts.
 - **Security behavior:** add or update regression tests (see [Security regression tests](#security-regression-tests)).
 - **Python integration:** run `tests/python.sh`.
@@ -143,6 +157,14 @@ Never claim tests passed, or runtime validation succeeded, unless they were actu
 - Do not expose desktop services through unrestricted public interfaces.
 - Preserve WebSocket origin validation.
 - Preserve security response headers and framing restrictions.
+
+### Headless image
+
+The desktop-access rules apply to the desktop image. On the headless image:
+
+- Nothing listens, not even on the container's loopback; `tests/headless.sh` checks it. Refuse settings that would make something listen, as `MT_AI_AGENTS=true` is refused.
+- Keep the host-safety refusals (privileged mode, `SYS_ADMIN`, the Docker socket), as on the desktop image.
+- A password set for the desktop is removed from the container's environment, and other desktop settings are named in a warning: nothing there reads them.
 
 ### Network security
 
@@ -184,7 +206,7 @@ Any change affecting authentication, TLS, origins, networking, permissions, inst
 
 ### Dockerfile
 
-The root `Dockerfile` defines the production image. When modifying it:
+The root `Dockerfile` defines the production images. When modifying it:
 
 - Preserve the pinned base-image digest and Debian 13 compatibility.
 - Keep the WineHQ Staging version controlled, and preserve WineHQ signing-key fingerprint verification (in `build/install-wine.sh`).
@@ -193,6 +215,7 @@ The root `Dockerfile` defines the production image. When modifying it:
 - Avoid unnecessary build dependencies; use `--no-install-recommends` for Debian packages, and clean package caches and temporary installation files.
 - Preserve the existing Wine debug-symbol stripping behavior and certificate fingerprint validation.
 - Maintain OCI image metadata, and keep the health check functional.
+- Keep both images on the same `build/install-wine.sh`, Wine version, user, `HOME`, `WINEPREFIX` and `DISPLAY`, so a `/config` moves between them.
 - Do not replace pinned dependencies with floating versions without a clear justification.
 
 ### Docker Compose
@@ -215,7 +238,7 @@ Never delete, overwrite, or recreate persistent state without explicit migration
 
 ## Runtime development
 
-Runtime components live under `root/opt/mt/` (`root-desktop/opt/mt/` for the desktop's notice window) and the related s6-overlay service directories. Before changing runtime behavior:
+Runtime components live under `root/opt/mt/` (`root-desktop/opt/mt/` for the desktop's notice window) and the related s6-overlay service directories. Shared scripts read `/etc/mt/image` (`desktop` or `headless`), never an environment variable a user could set. On the desktop image, Openbox's autostart runs `run-terminal.sh` and Selkies' watchdog restarts it; on the headless image, `svc-mt` runs it and s6 restarts it. Before changing runtime behavior:
 
 1. Identify the relevant service and execution order.
 2. Understand its user and permission context.
@@ -285,14 +308,14 @@ Do not assume host Python and Wine Python share the same packages or runtime env
 `.github/workflows/image.yml` performs:
 
 1. ShellCheck.
-2. Docker image build.
-3. Access and security integration tests.
-4. Trivy vulnerability scanning.
+2. Builds of both images.
+3. Access and security integration tests, and the headless tests.
+4. Trivy vulnerability scanning of both images.
 5. Secret scanning.
-6. Image publication to GHCR, mirrored to Docker Hub with the same digest.
+6. Image publication to GHCR, mirrored to Docker Hub with the same digest. Headless tags add `-headless` (`headless` in place of `latest`) and share the desktop build's number.
 7. Cosign keyless image signing.
 
-`.github/workflows/canary.yml` runs `tests/canary.sh` weekly, on PRs labeled `manual-test` and on changes to the canary. It builds from the checkout, never from GHCR, and isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge.
+`.github/workflows/canary.yml` runs `tests/canary.sh` on both images weekly, on PRs labeled `manual-test` and on changes to the canary. It builds from the checkout, never from GHCR, and isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge.
 
 `.github/workflows/hub-readme.yml` publishes `README.md` as the Docker Hub overview when it changes on `main`.
 
@@ -440,7 +463,7 @@ Follow these rules on every edit under `docs/`, including files embedded with `-
 - `feat!:` / `fix!:`, or a `BREAKING CHANGE:` footer: major version.
 - `docs:`, `ci:`, `chore:`, `refactor:`, `test:`, `build:`, `style:`: no version. Use these when the image's contents and behavior stay the same, even if it gets rebuilt.
 
-Renovate titles updates found in `Dockerfile`, `build/`, `root/` and `root-desktop/` as `fix(deps):`, and all other updates as `chore(deps):` (see `renovate.json`).
+Renovate titles updates found in `Dockerfile`, `build/`, `root/`, `root-desktop/` and `root-headless/` as `fix(deps):`, and all other updates as `chore(deps):` (see `renovate.json`).
 
 The `release` workflow (`.github/workflows/release.yml`) runs release-please on every push to `main`. It keeps a release PR open (`chore(main): release X.Y.Z`) with the next version and its `CHANGELOG.md` entry; merging that PR, by hand when the version should go out, tags `vX.Y.Z` and publishes the GitHub release. A release builds no new image. The workflow uses a GitHub App token (`RELEASE_APP_CLIENT_ID` variable, `RELEASE_APP_PRIVATE_KEY` secret), not `GITHUB_TOKEN`, because a PR opened with `GITHUB_TOKEN` runs no workflows and the required checks would never report.
 

@@ -1,0 +1,9 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# svc-mt: runs MetaTrader on the headless image. s6 starts it again whenever it exits, as the
+# desktop image's watchdog does; run-terminal.sh waits instead when a LiveUpdate restart
+# already started MetaTrader again, and idles while the container stops.
+set -euo pipefail
+
+cd /config
+exec s6-setuidgid abc /opt/mt/run-terminal.sh

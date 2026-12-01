@@ -1,4 +1,5 @@
-# Builds, tests, and scans image on PRs. On main, pushes to GHCR and Docker Hub and signs with Cosign.
+# Builds, tests, and scans both images (desktop and headless) on PRs. On main, pushes them to GHCR and
+# Docker Hub and signs them with Cosign.
 name: image
 
 on:
@@ -10,6 +11,7 @@ on:
       - build/**
       - root/**
       - root-desktop/**
+      - root-headless/**
       - tests/**
       - .trivyignore.yaml
       - .github/workflows/image.yml
@@ -44,6 +46,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       created: ${{ steps.meta.outputs.created }}
       layers: ${{ steps.layers.outputs.layers }}
+      headless_layers: ${{ steps.layers.outputs.headless }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,7 +65,7 @@ jobs:
           fi
           changed="$(git diff --name-only "$BASE...HEAD")"
           printf '%s\n' "$changed"
-          if grep -q -E '^(Dockerfile|\.dockerignore|build/|root/|root-desktop/|tests/|\.trivyignore\.yaml|\.github/workflows/image\.yml)' <<< "$changed"; then
+          if grep -q -E '^(Dockerfile|\.dockerignore|build/|root/|root-desktop/|root-headless/|tests/|\.trivyignore\.yaml|\.github/workflows/image\.yml)' <<< "$changed"; then
             echo "image=true" >> "$GITHUB_OUTPUT"
           else
             echo "image=false" >> "$GITHUB_OUTPUT"
@@ -122,17 +125,45 @@ jobs:
             IMAGE_REVISION=${{ github.sha }}
             IMAGE_CREATED=${{ steps.meta.outputs.created }}
 
-      - name: Layers of the tested image
+      # The headless image, from the same commit. Its own cache scope keeps the two builds from
+      # replacing each other's cache.
+      - name: Build headless
+        if: steps.changes.outputs.image == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: headless
+          load: true
+          tags: metatrader-docker:ci-headless
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=headless
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=headless' || '' }}
+          build-args: |
+            IMAGE_VERSION=${{ steps.meta.outputs.version }}
+            IMAGE_REVISION=${{ github.sha }}
+            IMAGE_CREATED=${{ steps.meta.outputs.created }}
+
+      - name: Layers of the tested images
         id: layers
         if: steps.changes.outputs.image == 'true'
         run: |
           layers="$(docker image inspect metatrader-docker:ci --format '{{json .RootFS.Layers}}' | jq -c .)"
+          headless="$(docker image inspect metatrader-docker:ci-headless --format '{{json .RootFS.Layers}}' | jq -c .)"
+          echo "Desktop:"
           jq -r '.[]' <<< "$layers"
+          echo "Headless:"
+          jq -r '.[]' <<< "$headless"
           echo "layers=$layers" >> "$GITHUB_OUTPUT"
+          echo "headless=$headless" >> "$GITHUB_OUTPUT"
 
       - name: Access tests (T1–T23)
         if: steps.changes.outputs.image == 'true'
         run: tests/access.sh --host metatrader-docker:ci
+
+      - name: Headless tests (H1–H6)
+        if: steps.changes.outputs.image == 'true'
+        run: tests/headless.sh --host metatrader-docker:ci-headless
 
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         if: steps.changes.outputs.image == 'true'
@@ -167,11 +198,16 @@ jobs:
           key: trivy-db-${{ steps.day.outputs.day }}
           restore-keys: trivy-db-
 
+      # Both images are scanned, even when the first fails, so one run shows every finding.
       - name: Trivy
         if: steps.changes.outputs.image == 'true'
         run: |
-          trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
-            --scanners vuln,secret --ignorefile .trivyignore.yaml metatrader-docker:ci
+          status=0
+          for image in metatrader-docker:ci metatrader-docker:ci-headless; do
+            trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+              --scanners vuln,secret --ignorefile .trivyignore.yaml "$image" || status=1
+          done
+          exit "$status"
 
   publish:
     name: Publish
@@ -213,8 +249,8 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # Push image by digest before signing. One push to both registries gives Docker Hub the
-      # same digest without reading it back from GHCR, where every manifest read counts as a
+      # Push each image by digest before signing. One push to both registries gives Docker Hub
+      # the same digest without reading it back from GHCR, where every manifest read counts as a
       # download.
       - name: Build and push by digest
         id: build
@@ -230,51 +266,78 @@ jobs:
             IMAGE_REVISION=${{ github.sha }}
             IMAGE_CREATED=${{ needs.test.outputs.created }}
 
-      # Verify pushed image layers match tested image via registry manifest.
-      - name: The pushed image is the tested one
+      - name: Build and push the headless image by digest
+        id: build_headless
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: headless
+          outputs: type=image,"name=${{ steps.hub.outcome == 'success' && format('{0},{1}', env.IMAGE, env.HUB_IMAGE) || env.IMAGE }}",push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=headless
+          build-args: |
+            IMAGE_VERSION=${{ needs.test.outputs.version }}
+            IMAGE_REVISION=${{ github.sha }}
+            IMAGE_CREATED=${{ needs.test.outputs.created }}
+
+      # Verify pushed image layers match the tested images via the registry's manifests.
+      - name: The pushed images are the tested ones
         working-directory: ${{ runner.temp }}
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           TESTED: ${{ needs.test.outputs.layers }}
+          HEADLESS_DIGEST: ${{ steps.build_headless.outputs.digest }}
+          HEADLESS_TESTED: ${{ needs.test.outputs.headless_layers }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           repo="${IMAGE#ghcr.io/}"
           bearer="$(curl -fsS -u "$GITHUB_ACTOR:$TOKEN" "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)"
           echo "::add-mask::$bearer"
           get() { curl -fsSL -H "Authorization: Bearer $bearer" "$@"; }
-          get -H "Accept: application/vnd.oci.image.index.v1+json" -o index.json \
-            "https://ghcr.io/v2/$repo/manifests/$DIGEST"
-          [[ "sha256:$(sha256sum < index.json | cut -d ' ' -f 1)" == "$DIGEST" ]]
-          manifest="$(jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' index.json)"
-          get -H "Accept: application/vnd.oci.image.manifest.v1+json" -o manifest.json \
-            "https://ghcr.io/v2/$repo/manifests/$manifest"
-          get -o config.json "https://ghcr.io/v2/$repo/blobs/$(jq -r .config.digest manifest.json)"
-          pushed="$(jq -c .rootfs.diff_ids config.json)"
-          if [[ "$pushed" != "$(jq -c . <<< "$TESTED")" ]]; then
-            echo "The pushed image's layers differ from the tested image's:" >&2
-            diff <(jq -r '.[]' <<< "$TESTED") <(jq -r '.[]' <<< "$pushed") >&2 || true
-            exit 1
-          fi
-          echo "Same $(jq length <<< "$pushed") layers as the tested image."
+          # check <name> <digest> <tested layers>: keeps the index as <name>.json, for the tags.
+          check() {
+            get -H "Accept: application/vnd.oci.image.index.v1+json" -o "$1.json" \
+              "https://ghcr.io/v2/$repo/manifests/$2"
+            [[ "sha256:$(sha256sum < "$1.json" | cut -d ' ' -f 1)" == "$2" ]]
+            manifest="$(jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' "$1.json")"
+            get -H "Accept: application/vnd.oci.image.manifest.v1+json" -o manifest.json \
+              "https://ghcr.io/v2/$repo/manifests/$manifest"
+            get -o config.json "https://ghcr.io/v2/$repo/blobs/$(jq -r .config.digest manifest.json)"
+            pushed="$(jq -c .rootfs.diff_ids config.json)"
+            if [[ "$pushed" != "$(jq -c . <<< "$3")" ]]; then
+              echo "The pushed $1 image's layers differ from the tested image's:" >&2
+              diff <(jq -r '.[]' <<< "$3") <(jq -r '.[]' <<< "$pushed") >&2 || true
+              exit 1
+            fi
+            echo "$1: same $(jq length <<< "$pushed") layers as the tested image."
+          }
+          check index "$DIGEST" "$TESTED"
+          check index-headless "$HEADLESS_DIGEST" "$HEADLESS_TESTED"
 
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
 
       # Keyless signing via GitHub Actions OIDC identity.
-      - name: Sign the digest
+      - name: Sign the digests
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "$IMAGE@$DIGEST"
+          HEADLESS_DIGEST: ${{ steps.build_headless.outputs.digest }}
+        run: |
+          cosign sign --yes "$IMAGE@$DIGEST"
+          cosign sign --yes "$IMAGE@$HEADLESS_DIGEST"
 
       # Tag with latest, the month (YYYY.M, moving), a fixed build tag (YYYY.M.N, N from 0
       # each month) and sha-<commit>. Unpadded months keep the tags valid SemVer, so
-      # update tools sort them.
+      # update tools sort them. The headless image gets the same tags with -headless, and
+      # headless for latest, so both images of a commit share one build number.
       - name: Tag
         id: tag
         working-directory: ${{ runner.temp }}
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+          HEADLESS_DIGEST: ${{ steps.build_headless.outputs.digest }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           repo="${IMAGE#ghcr.io/}"
@@ -296,34 +359,53 @@ jobs:
           build_tag="$month.$n"
           tags=(latest "$month" "$build_tag")
           has "sha-${GITHUB_SHA::7}" || tags+=("sha-${GITHUB_SHA::7}")
-          type="$(jq -r .mediaType index.json)"
-          for tag in "${tags[@]}"; do
-            got="$(curl -fsS -X PUT -H "Authorization: Bearer $bearer" -H "Content-Type: $type" \
-              --data-binary @index.json -D - -o /dev/null "https://ghcr.io/v2/$repo/manifests/$tag" |
-              tr -d '\r' | sed -n -E 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')"
-            [[ "$got" == "$DIGEST" ]] || { echo "$tag was stored as $got, not $DIGEST" >&2; exit 1; }
-          done
+          headless_tags=(headless "$month-headless" "$build_tag-headless")
+          has "sha-${GITHUB_SHA::7}-headless" || headless_tags+=("sha-${GITHUB_SHA::7}-headless")
+          # put <index file> <digest> <tag>...: stores the index under each tag.
+          put() {
+            local index="$1" want="$2" type tag got
+            shift 2
+            type="$(jq -r .mediaType "$index")"
+            for tag in "$@"; do
+              got="$(curl -fsS -X PUT -H "Authorization: Bearer $bearer" -H "Content-Type: $type" \
+                --data-binary "@$index" -D - -o /dev/null "https://ghcr.io/v2/$repo/manifests/$tag" |
+                tr -d '\r' | sed -n -E 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')"
+              [[ "$got" == "$want" ]] || { echo "$tag was stored as $got, not $want" >&2; exit 1; }
+            done
+          }
+          put index.json "$DIGEST" "${tags[@]}"
+          put index-headless.json "$HEADLESS_DIGEST" "${headless_tags[@]}"
           echo "tags=${tags[*]}" >> "$GITHUB_OUTPUT"
-          listed=""
-          for tag in "${tags[@]}"; do listed+="\`$tag\` "; done
-          {
-            echo "### Published $IMAGE"
+          echo "headless_tags=${headless_tags[*]}" >> "$GITHUB_OUTPUT"
+          # summary <title> <digest> <tag>...
+          summary() {
+            local listed="" tag
+            for tag in "${@:3}"; do listed+="\`$tag\` "; done
+            echo "### Published $1"
             echo
-            echo "- Digest: \`$DIGEST\`"
+            echo "- Digest: \`$2\`"
             echo "- Tags: $listed"
             echo
             echo '```sh'
-            echo "cosign verify $IMAGE@$DIGEST \\"
+            echo "cosign verify $IMAGE@$2 \\"
             echo "  --certificate-identity $IDENTITY \\"
             echo "  --certificate-oidc-issuer $ISSUER"
             echo '```'
+            echo
+          }
+          {
+            summary "$IMAGE" "$DIGEST" "${tags[@]}"
+            summary "$IMAGE (headless)" "$HEADLESS_DIGEST" "${headless_tags[@]}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Sign the digest on Docker Hub
+      - name: Sign the digests on Docker Hub
         if: steps.hub.outcome == 'success'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "$HUB_IMAGE@$DIGEST"
+          HEADLESS_DIGEST: ${{ steps.build_headless.outputs.digest }}
+        run: |
+          cosign sign --yes "$HUB_IMAGE@$DIGEST"
+          cosign sign --yes "$HUB_IMAGE@$HEADLESS_DIGEST"
 
       # The same tags as on GHCR, through the registry API, from the index GHCR returned: same
       # bytes, same digest.
@@ -332,7 +414,9 @@ jobs:
         working-directory: ${{ runner.temp }}
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+          HEADLESS_DIGEST: ${{ steps.build_headless.outputs.digest }}
           PUBLISHED_TAGS: ${{ steps.tag.outputs.tags }}
+          HEADLESS_TAGS: ${{ steps.tag.outputs.headless_tags }}
           HUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
@@ -342,22 +426,35 @@ jobs:
             curl -fsS -K - "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$repo:pull,push" |
             jq -r .token)"
           echo "::add-mask::$bearer"
-          type="$(jq -r .mediaType index.json)"
           read -r -a tags <<< "$PUBLISHED_TAGS"
-          for tag in "${tags[@]}"; do
-            got="$(curl -fsS -X PUT -H "Authorization: Bearer $bearer" -H "Content-Type: $type" \
-              --data-binary @index.json -D - -o /dev/null "https://registry-1.docker.io/v2/$repo/manifests/$tag" |
-              tr -d '\r' | sed -n -E 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')"
-            [[ "$got" == "$DIGEST" ]] || { echo "$tag was stored as $got, not $DIGEST" >&2; exit 1; }
-          done
-          listed=""
-          for tag in "${tags[@]}"; do listed+="\`$tag\` "; done
-          {
+          read -r -a headless <<< "$HEADLESS_TAGS"
+          # put <index file> <digest> <tag>...: stores the index under each tag.
+          put() {
+            local index="$1" want="$2" type tag got
+            shift 2
+            type="$(jq -r .mediaType "$index")"
+            for tag in "$@"; do
+              got="$(curl -fsS -X PUT -H "Authorization: Bearer $bearer" -H "Content-Type: $type" \
+                --data-binary "@$index" -D - -o /dev/null "https://registry-1.docker.io/v2/$repo/manifests/$tag" |
+                tr -d '\r' | sed -n -E 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')"
+              [[ "$got" == "$want" ]] || { echo "$tag was stored as $got, not $want" >&2; exit 1; }
+            done
+          }
+          put index.json "$DIGEST" "${tags[@]}"
+          put index-headless.json "$HEADLESS_DIGEST" "${headless[@]}"
+          # summary <title> <digest> <tag>...
+          summary() {
+            local listed="" tag
+            for tag in "${@:3}"; do listed+="\`$tag\` "; done
             echo
-            echo "### Published $HUB_IMAGE"
+            echo "### Published $1"
             echo
-            echo "- Digest: \`$DIGEST\`"
+            echo "- Digest: \`$2\`"
             echo "- Tags: $listed"
+          }
+          {
+            summary "$HUB_IMAGE" "$DIGEST" "${tags[@]}"
+            summary "$HUB_IMAGE (headless)" "$HEADLESS_DIGEST" "${headless[@]}"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Docker Hub login failed

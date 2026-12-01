@@ -115,6 +115,7 @@ The container halts immediately with `[mt-access] REFUSED:` when configured with
 - Container runs in privileged mode (`privileged: true` or `cap_add: SYS_ADMIN`), or Docker socket is mounted.
 - Base image development or unsupported streaming modes (`DEV_MODE`, `PIXELFLUX_WAYLAND=true`, `SELKIES_MODE=webrtc`, `SELKIES_ENABLE_DUAL_MODE=true`, `SELKIES_COMPUTER_USE_BIND`).
 - Invalid values for `CUSTOM_HTTPS_PORT`, `CUSTOM_USER`, `SUBFOLDER`, `LISTEN_ADDRESS`, `SELKIES_FILE_TRANSFERS`, `SELKIES_CLIPBOARD_ENABLED`, `MT_HEALTH`, `MT_LOG_COMPRESS_DAYS`, or `MT_LOG_DELETE_DAYS`, or `MT_LOG_DELETE_DAYS` no more than `MT_LOG_COMPRESS_DAYS`.
+- On the headless image, `MT_AI_AGENTS=true` (its servers would listen).
 
 ## Warned about
 
@@ -129,3 +130,13 @@ Logged as `[mt-access] WARNING:` during startup:
 - `/config` world-readable on host.
 - Host networking enabled, or `MT_AI_AGENTS=true` combined with host networking.
 - [Removed](#removed) settings that are still set.
+- On the headless image, a password or another setting only the desktop reads (see below).
+
+## On the headless image { #on-the-headless-image }
+
+The [headless image](operations.md#lockdown) uses the same `/config` and `/mql5`, and reads `PUID`, `PGID`, `TZ`, `MT_PYTHON`, `MT_HEALTH`, `MT_LOG_COMPRESS_DAYS`, `MT_LOG_DELETE_DAYS` and [Wine's own](#wines-own) settings.
+
+- **`MT_HEALTH`:** the same levels, without the desktop's part: `running` checks that MetaTrader runs.
+- **Refused:** `MT_AI_AGENTS=true`, and the same host-safety settings as on the desktop image: privileged mode, `SYS_ADMIN`, and the Docker socket.
+- **Warned about, and not read:** a password (`FILE__PASSWORD` or `PASSWORD`), which is also removed from the container's environment; `CUSTOM_USER`, `TITLE`, `TRUSTED_PROXIES`, `SUBFOLDER`, `CUSTOM_HTTPS_PORT`, `CUSTOM_PORT`, `CUSTOM_WS_PORT`, `LISTEN_ADDRESS`, `HARDEN_DESKTOP`, `DEV_MODE` and `PIXELFLUX_WAYLAND`; the [removed](#removed) settings; and every `SELKIES_` setting.
+- **No ports:** nothing listens, so publish none. Docker would still open a published port on the host, leading nowhere.

@@ -1,7 +1,7 @@
 #!/bin/bash
-# check-image.sh: build-time checks. osslsigncode finds its libraries, the runtime Python scripts
-# parse, GTK 3 loads (for notice.py), and the pinned root CAs hold exactly the expected
-# certificates:
+# check-image.sh: build-time checks for both images. osslsigncode finds its libraries, the
+# runtime Python scripts parse, GTK 3 loads on the desktop image (for notice.py), and the pinned
+# root CAs hold exactly the expected certificates:
 # - WebView2: Microsoft Root CA 2011 (signing) and 2010 (timestamps)
 # - Python: Microsoft Identity Verification Root CA 2020
 set -euo pipefail
@@ -10,7 +10,9 @@ osslsigncode --version
 for f in /opt/mt/*.py; do
   /usr/bin/python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f"
 done
-/usr/bin/python3 -I -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk'
+if [[ "$(cat /etc/mt/image)" == desktop ]]; then
+  /usr/bin/python3 -I -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk'
+fi
 
 # pinned <file> <SHA-256>...: asserts pem file contains exact certificate fingerprints.
 pinned() {

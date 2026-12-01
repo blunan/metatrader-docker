@@ -1,5 +1,14 @@
 # syntax=docker/dockerfile:1
-# MetaTrader in Docker: MetaTrader 5, 24/7, in a hardened container, on linuxserver's Selkies desktop.
+# MetaTrader in Docker: MetaTrader 5, 24/7, in a hardened container. Two images from one build:
+# the desktop image, on linuxserver's Selkies desktop (the last stage, so `docker build .` makes
+# it), and `--target headless`, with no desktop at all.
+
+# Both images install the same Wine, so a /config moves between them.
+# Strip Wine debug symbols to save ~1 GB. Set false for crash backtraces.
+ARG STRIP_WINE_DEBUG=true
+# Pinned WineHQ staging release; updated via Renovate.
+# renovate: datasource=deb depName=winehq-staging
+ARG WINE_VERSION=11.22~trixie-1
 
 # osslsigncode, built from its signed source. It parses each downloaded installer before
 # trusting it, and Debian trixie's 2.9 has memory-safety bugs in that code, fixed in 2.12 and
@@ -37,14 +46,67 @@ install -m 0755 -s build/osslsigncode /usr/local/bin/osslsigncode
 /usr/local/bin/osslsigncode --version
 EOF
 
-FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:793fc3628ad6e089aecfd9f862de3ad5d9df05f1db783363c812f77d6541ccc3
+# The headless image: MetaTrader on linuxserver's plain Debian base, without Selkies, nginx or
+# audio, so nothing listens. You set MetaTrader up on the desktop image, then run this one on the
+# same /config.
+FROM ghcr.io/linuxserver/baseimage-debian:trixie@sha256:c20115d325106d012e0510eaa563ee694a4b3807b5f0a3e8cf90a02378f23b00 AS headless
 
-# Strip Wine debug symbols to save ~1 GB. Set false for crash backtraces.
-ARG STRIP_WINE_DEBUG=true
+ARG STRIP_WINE_DEBUG
+ARG WINE_VERSION
 
-# Pinned WineHQ staging release; updated via Renovate.
-# renovate: datasource=deb depName=winehq-staging
-ARG WINE_VERSION=11.22~trixie-1
+# The same user, home and Wine prefix as the desktop image, so a /config moves between them.
+ENV HOME=/config \
+    PUID=1000 \
+    PGID=1000 \
+    DISPLAY=:1 \
+    WINEPREFIX=/config/.wine \
+    WINEDEBUG=fixme-all,err-toolbar \
+    S6_BEHAVIOUR_IF_STAGE2_FAILS=2
+
+# Wine, Xvfb and EGL for its display and OpenGL, Python for the status and journal scripts,
+# openssl for the installers' signature checks, and procps for pgrep.
+RUN --mount=type=bind,source=build/install-wine.sh,target=/tmp/install-wine.sh <<'EOF'
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+/tmp/install-wine.sh xvfb libegl1 libegl-mesa0 python3 openssl procps
+apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade -y
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+EOF
+
+COPY root/ /
+COPY root-headless/ /
+COPY --from=osslsigncode /usr/local/bin/osslsigncode /usr/local/bin/osslsigncode
+RUN --mount=type=bind,source=build/check-image.sh,target=/tmp/check-image.sh /tmp/check-image.sh
+
+ARG IMAGE_VERSION=dev
+ARG IMAGE_REVISION=
+ARG IMAGE_CREATED=
+LABEL org.opencontainers.image.title="MetaTrader in Docker (headless)" \
+      org.opencontainers.image.description="MetaTrader 5, 24/7, in a hardened container, without the desktop: nothing listens. Set up on the desktop image, then run this one on the same /config. Not affiliated with MetaQuotes or Microsoft." \
+      org.opencontainers.image.authors="Brayan Luna" \
+      org.opencontainers.image.vendor="Brayan Luna" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.source="https://github.com/blunan/metatrader-docker" \
+      org.opencontainers.image.url="https://github.com/blunan/metatrader-docker" \
+      org.opencontainers.image.documentation="https://github.com/blunan/metatrader-docker#readme" \
+      org.opencontainers.image.version="${IMAGE_VERSION}" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      org.opencontainers.image.created="${IMAGE_CREATED}" \
+      org.opencontainers.image.ref.name="" \
+      build_version="MetaTrader in Docker version ${IMAGE_VERSION}, headless" \
+      maintainer="Brayan Luna"
+
+# Healthcheck succeeds when MetaTrader runs (and, with MT_HEALTH, trades).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5m --retries=3 \
+  CMD ["/opt/mt/healthcheck.sh"]
+
+# The desktop image.
+FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:793fc3628ad6e089aecfd9f862de3ad5d9df05f1db783363c812f77d6541ccc3 AS desktop
+
+ARG STRIP_WINE_DEBUG
+ARG WINE_VERSION
 
 # Runtime defaults: locked-down Selkies streaming over Unix socket to nginx,
 # audio enabled without mic/webcam, and default trader user (1000:1000).

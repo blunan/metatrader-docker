@@ -4,7 +4,7 @@ description: Stop, restart, update and back up the metatrader-docker container, 
 
 # Operations and updates
 
-Stop, restart, update and back up the container, bring your MetaTrader data from Windows or another container, check its health, keep MetaTrader's journal small, and halt trading fast when you need to.
+Stop, restart, update and back up the container, bring your MetaTrader data from Windows or another container, check its health, keep MetaTrader's journal small, halt trading fast when you need to, and lock an account down on the headless image.
 
 ## Stopping and restarts
 
@@ -14,11 +14,11 @@ Stop, restart, update and back up the container, bring your MetaTrader data from
 
 ## Health check
 
-`docker ps` shows `healthy` while MetaTrader runs and the desktop answers. Set `MT_HEALTH` to add MetaTrader's trading status, read from its own journal:
+`docker ps` shows `healthy` while MetaTrader runs and the desktop answers (on the [headless image](#lockdown), while MetaTrader runs). Set `MT_HEALTH` to add MetaTrader's trading status, read from its own journal:
 
 | `MT_HEALTH` | Unhealthy when |
 |---|---|
-| `running` (default) | MetaTrader isn't running, or the desktop doesn't answer. |
+| `running` (default) | MetaTrader isn't running, or, on the desktop image, the desktop doesn't answer. |
 | `connected` | As `running`, or MetaTrader has been without its trade server for 10 minutes (disconnected, a failed login, or no login since it started), or the account's trading is disabled, as after a login with the investor password. |
 | `trading` | As `connected`, or Algo Trading is off, or no EA is loaded. After a start, MetaTrader gets 2 minutes to load its EAs. |
 
@@ -41,6 +41,57 @@ From mildest to most disruptive:
 1. Click **Algo Trading** in the MetaTrader toolbar (halts EA execution; leaves open positions intact).
 2. Stop the container: `docker stop metatrader-docker` (MetaTrader halts; broker retains server-side SL/TP orders).
 3. Manually close positions in MetaTrader or your broker's mobile/web app, then stop the container.
+
+On the headless image there's no toolbar to click, so start at step 2.
+
+## Lockdown: the headless image { #lockdown }
+
+Each build also comes as a headless image: the same MetaTrader, Wine and `/config`, without the desktop. It has no Selkies, nginx or audio, and nothing listens, not even on the container's loopback, so nobody reaches MetaTrader through the container. Nobody sees it either: set the account up on the desktop image, then let the headless image run it.
+
+| | Desktop image | Headless image |
+|---|---|---|
+| Tags | `latest`, `2026.12`, `2026.12.0` | `headless`, `2026.12-headless`, `2026.12.0-headless` |
+| Size | About 5.5 GB | About 2.3 GB |
+| Memory, with one EA | About 490 MiB | About 350 MiB |
+| Listens | HTTPS, on port 3001 | Nothing |
+| Log in, attach EAs, Algo Trading | In your browser | No: done on the desktop image beforehand |
+| HTML panes (Edge WebView2) | Installed at the first start | Not installed; kept when the desktop image installed them |
+| `MT_AI_AGENTS=true` | Allowed | Refused, since its servers would listen |
+
+To lock an account down:
+
+1. **Set it up on the desktop image:** log in with *Save password* checked, attach your EAs, turn on **Algo Trading**, and check `docker exec metatrader-docker mt status`.
+2. **Change `compose.yaml`:** set the headless tag of the build you run, and remove what only the desktop uses: `ports`, `FILE__PASSWORD` and `secrets`. `MT_HEALTH: trading` tells you if the account stops trading, since nobody watches the screen:
+
+    ```yaml
+    services:
+      metatrader-docker:
+        image: ghcr.io/blunan/metatrader-docker:2026.12.0-headless
+        container_name: metatrader-docker
+        restart: unless-stopped
+        stop_grace_period: 30s
+        security_opt: [no-new-privileges:true]
+        cap_drop: [ALL]
+        cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+        shm_size: 1gb
+        mem_limit: 4g
+        environment:
+          MT_HEALTH: trading
+        volumes:
+          - ./data:/config
+          - ./ea:/mql5
+    ```
+
+3. **Recreate the container:** `docker compose up -d`. MetaTrader starts without installing anything, still logged in, with the same EAs, and the log says `Headless: no desktop, and nothing listens.`
+
+To change anything, switch back the same way: the desktop tag of the same build, with `ports`, `FILE__PASSWORD` and `secrets` back in.
+
+- **One container per `/config`:** stop one image's container before you start the other's. Two MetaTraders on one account place every trade twice and overwrite each other's files.
+- **Same build:** switch between the two tags of one build, such as `2026.12.0` and `2026.12.0-headless`. They hold the same Wine and scripts.
+- **Unseen dialogs:** a dialog MetaTrader opens stays open, and nobody answers it. `mt status` and the [health check](#health-check) tell you whether it's still trading.
+- **A new `/config`:** the headless image installs MetaTrader on it, but nothing can log it in. Start on the desktop image.
+- **Left-over settings:** a password, or another setting only the desktop reads, does nothing here: the log names it at every start (see [On the headless image](settings.md#on-the-headless-image)).
+- **`docker run`:** use the [quick start](quick-start.md#4-start-it)'s command with the headless tag, without `-p`, `-e FILE__PASSWORD` and the password's `-v`.
 
 ## MetaTrader's journal { #metatraders-journal }
 
@@ -69,6 +120,7 @@ MetaTrader starts a journal file each day, `data/.wine/drive_c/Program Files/Met
     - Month tags (e.g. `2026.11`): the month's most recent build. A month tag stops moving when the month ends.
     - Build tags (e.g. `2026.11.0`): one fixed tag per build, counting from 0 each month. They never move, so pin one for a live account.
     - Commit tags (`sha-<commit>`): a commit's first build.
+    - Headless tags: each tag above with `-headless` added (`2026.11.0-headless`), and `headless` for `latest`. Both images of a build share its number (see [Lockdown](#lockdown)).
     - Months have no leading zero (`2026.9.0`), so the tags are valid SemVer and update tools order them on their own. To keep an update tool on one kind of tag, give it a pattern: `^\d{4}\.\d{1,2}\.\d+$` for build tags, `^\d{4}\.\d{1,2}$` for month tags.
     - Images up to 1.1.9 were also tagged by day (e.g. `20261019.1`). Those tags stay in the registry but get no new builds: move to a build or month tag.
 - **Rollbacks:** Pin the previous build tag instead of `latest`.

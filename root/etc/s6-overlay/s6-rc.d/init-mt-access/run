@@ -1,8 +1,12 @@
 #!/usr/bin/with-contenv bash
 # shellcheck shell=bash
-# init-mt-access: Validates security settings, configures nginx site, and generates
-# password credentials before services start. Refusal halts the container.
+# init-mt-access: Validates security settings before services start, and on the desktop image
+# configures nginx's site and generates password credentials. Refusal halts the container.
+# The headless image has no desktop, password or nginx: only the host-safety checks and
+# MetaTrader's own settings apply there.
 set -euo pipefail
+
+image="$(cat /etc/mt/image)"
 
 env_dir=/run/s6/container_environment
 template=/defaults/nginx-site.conf.tmpl
@@ -44,141 +48,6 @@ install -d -m 0755 /run/mt
 
 # 2. The settings.
 
-## Validate password from FILE__PASSWORD or PASSWORD.
-if [[ ! -f "$env_dir/PASSWORD" ]]; then
-  if [[ -n "${FILE__PASSWORD:-}" ]]; then
-    refuse "the password file can't be read." \
-      "FILE__PASSWORD=${FILE__PASSWORD}" \
-      "Check the path and that the file is mounted into the container."
-  fi
-  refuse "no password." \
-    "Set FILE__PASSWORD to a file holding a password of at least 12 characters."
-fi
-password="$(cat "$env_dir/PASSWORD"; printf x)"
-password="${password%x}"
-newline=no
-if [[ "$password" == *$'\n' ]]; then
-  password="${password%$'\n'}"
-  password="${password%$'\r'}"
-  newline=yes
-fi
-if [[ "$password" =~ [[:cntrl:]] ]]; then
-  refuse "the password contains a line break or another character nobody can type."
-fi
-if (( ${#password} < 12 )); then
-  refuse "the password is shorter than 12 characters (it has ${#password})."
-fi
-case "${password,,}" in
-  password | changeme | securepassword | yourpassword | your-password | long-random-password)
-    refuse "the password is a well-known placeholder. Choose your own." ;;
-esac
-if [[ "$newline" == yes ]]; then
-  log "The password file ends in a line break. It's not part of the password."
-fi
-if [[ -n "${FILE__PASSWORD:-}" ]]; then
-  password_source="from FILE__PASSWORD"
-else
-  password_source="from PASSWORD"
-  warn "PASSWORD is set directly, so 'docker inspect' shows it. Put it in a file and set FILE__PASSWORD instead."
-fi
-
-## Validate port, user, and subfolder.
-if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
-  refuse "CUSTOM_HTTPS_PORT must be a port number, 1 to 65535." "CUSTOM_HTTPS_PORT=$port"
-fi
-port=$((10#$port))
-if [[ ! "$user" =~ ^[A-Za-z0-9._-]+$ ]]; then
-  refuse "CUSTOM_USER may contain only letters, digits, '.', '_' and '-'."
-fi
-if [[ ! "$subfolder" =~ ^/([A-Za-z0-9._~-]+/)*$ ]]; then
-  refuse "SUBFOLDER must start and end with '/' and contain only letters, digits, '.', '_', '~' and '-' between them." \
-    "SUBFOLDER=$subfolder"
-fi
-
-## Validate allowed WebSocket origins.
-IFS=',' read -r -a origins <<< "${SELKIES_ALLOWED_ORIGINS:-}"
-for origin in "${origins[@]}"; do
-  origin="${origin%%|*}"
-  if [[ "${origin//[[:space:]]/}" == "*" ]]; then
-    refuse "SELKIES_ALLOWED_ORIGINS includes '*', which lets any website open the stream." \
-      "Leave it empty (same origin only), or list your proxy's origins."
-  fi
-done
-
-## Validate file transfers and clipboard settings.
-transfers="${SELKIES_FILE_TRANSFERS:-}"
-transfers="${transfers,,}"
-transfers="${transfers//[[:space:]]/}"
-case "$transfers" in
-  "" | none | false) transfers=none ;;
-  true | upload,download | download,upload) transfers=upload,download ;;
-  upload | download) ;;
-  *)
-    refuse "SELKIES_FILE_TRANSFERS must be true, false, upload, download or upload,download." \
-      "It's '${SELKIES_FILE_TRANSFERS}', which Selkies would read as upload and download both on." ;;
-esac
-printf '%s' "$transfers" > "$env_dir/SELKIES_FILE_TRANSFERS"
-# Sync sidebar file panel visibility with transfer setting.
-if [[ "${SELKIES_UI_SIDEBAR_SHOW_FILES:-}" == auto ]]; then
-  if [[ "$transfers" == none ]]; then
-    printf 'false' > "$env_dir/SELKIES_UI_SIDEBAR_SHOW_FILES"
-  else
-    printf 'true' > "$env_dir/SELKIES_UI_SIDEBAR_SHOW_FILES"
-  fi
-fi
-# Determine upload/download directory (prefer mounted /mql5/Experts if writable).
-files="$WINEPREFIX/drive_c/Program Files/MetaTrader 5/MQL5/Experts"
-if [[ -d /mql5 ]] && s6-setuidgid abc mkdir -p /mql5/Experts 2> /dev/null &&
-  s6-setuidgid abc test -w /mql5/Experts; then
-  files=/mql5/Experts
-fi
-# Removed in 2.0.0. A warning, not a refusal, so an old compose file keeps trading.
-if [[ -n "${FILE_MANAGER_PATH:-}" ]]; then
-  warn "FILE_MANAGER_PATH is no longer read (removed in 2.0.0). Uploads land in the EA folder's Experts when /mql5 is mounted and writable, otherwise in MetaTrader's own: here, $files."
-fi
-if ! s6-setuidgid abc mkdir -p "$files" 2> /dev/null; then
-  warn "the desktop's user can't create $files, so uploads there will fail."
-fi
-printf '%s' "$files" > "$env_dir/FILE_MANAGER_PATH"
-# Normalize clipboard setting.
-clipboard_raw="${SELKIES_ENABLE_CLIPBOARD-${SELKIES_CLIPBOARD_ENABLED-}}"
-clipboard="${clipboard_raw%%|*}"
-clipboard="${clipboard,,}"
-clipboard="${clipboard//[[:space:]]/}"
-if [[ -z "$clipboard_raw" ]]; then
-  clipboard=true
-fi
-case "$clipboard" in
-  true | false | in | out) ;;
-  *)
-    refuse "SELKIES_CLIPBOARD_ENABLED must be true, false, in or out." \
-      "It's '$clipboard_raw', which Selkies would read as on, both ways." ;;
-esac
-
-## Validate TRUSTED_PROXIES.
-trusted=()
-if [[ -n "${TRUSTED_PROXIES:-}" ]]; then
-  if ! checked="$(python3 -I - "$TRUSTED_PROXIES" 2>&1 <<'EOF'
-import ipaddress
-import sys
-
-entries = sys.argv[1].replace(",", " ").split()
-for entry in entries:
-    try:
-        net = ipaddress.ip_network(entry, strict=False)
-    except ValueError:
-        sys.exit(f"'{entry}' isn't an IP address or a CIDR range.")
-    if net.prefixlen == 0:
-        sys.exit(f"'{entry}' covers every address.")
-    print(net)
-EOF
-)"; then
-    refuse "TRUSTED_PROXIES: $checked" \
-      "List your proxies' IP addresses or CIDR ranges, such as 172.20.0.5 or 10.8.0.0/24."
-  fi
-  mapfile -t trusted <<< "$checked"
-fi
-
 ## Validate the health check's level. A typo would otherwise leave trading unwatched.
 health_level="${MT_HEALTH:-running}"
 case "$health_level" in
@@ -205,46 +74,206 @@ if [[ -n "$compress_days" && -n "$delete_days" ]] && ((10#$delete_days <= 10#$co
     "MT_LOG_COMPRESS_DAYS=$compress_days, MT_LOG_DELETE_DAYS=$delete_days"
 fi
 
-## Warn on unused plain HTTP port.
-if [[ -n "${CUSTOM_PORT:-}" ]]; then
-  warn "CUSTOM_PORT is set, but there is no plain HTTP. Only HTTPS listens, on CUSTOM_HTTPS_PORT ($port)."
-fi
+if [[ "$image" == desktop ]]; then
+  ## Validate password from FILE__PASSWORD or PASSWORD.
+  if [[ ! -f "$env_dir/PASSWORD" ]]; then
+    if [[ -n "${FILE__PASSWORD:-}" ]]; then
+      refuse "the password file can't be read." \
+        "FILE__PASSWORD=${FILE__PASSWORD}" \
+        "Check the path and that the file is mounted into the container."
+    fi
+    refuse "no password." \
+      "Set FILE__PASSWORD to a file holding a password of at least 12 characters."
+  fi
+  password="$(cat "$env_dir/PASSWORD"; printf x)"
+  password="${password%x}"
+  newline=no
+  if [[ "$password" == *$'\n' ]]; then
+    password="${password%$'\n'}"
+    password="${password%$'\r'}"
+    newline=yes
+  fi
+  if [[ "$password" =~ [[:cntrl:]] ]]; then
+    refuse "the password contains a line break or another character nobody can type."
+  fi
+  if (( ${#password} < 12 )); then
+    refuse "the password is shorter than 12 characters (it has ${#password})."
+  fi
+  case "${password,,}" in
+    password | changeme | securepassword | yourpassword | your-password | long-random-password)
+      refuse "the password is a well-known placeholder. Choose your own." ;;
+  esac
+  if [[ "$newline" == yes ]]; then
+    log "The password file ends in a line break. It's not part of the password."
+  fi
+  if [[ -n "${FILE__PASSWORD:-}" ]]; then
+    password_source="from FILE__PASSWORD"
+  else
+    password_source="from PASSWORD"
+    warn "PASSWORD is set directly, so 'docker inspect' shows it. Put it in a file and set FILE__PASSWORD instead."
+  fi
 
-## Validate TLS certificate and private key in /config/ssl.
-cert=/config/ssl/cert.pem
-key=/config/ssl/cert.key
-# Removed in 2.0.0. A warning, not a refusal, so an old compose file keeps trading.
-if [[ -n "${TLS_CERT_FILE:-}" || -n "${TLS_KEY_FILE:-}" ]]; then
-  warn "TLS_CERT_FILE and TLS_KEY_FILE are no longer read (removed in 2.0.0). Mount your certificate and key at $cert and $key instead."
-fi
-if [[ ! -f "$cert" || ! -f "$key" ]]; then
-  refuse "no certificate in /config/ssl: cert.pem and cert.key must both be there." \
-    "To serve your own, mount both files, or neither."
-fi
-# Pre-validate certificate and key format for nginx.
-if ! cert_public="$(openssl x509 -in "$cert" -noout -pubkey 2> /dev/null)"; then
-  refuse "$cert isn't a certificate nginx can read. It must be PEM."
-fi
-if ! key_public="$(openssl pkey -in "$key" -pubout -passin pass: 2> /dev/null)"; then
-  refuse "$key isn't a private key nginx can read. It must be PEM, without a passphrase."
-fi
-if [[ "$cert_public" != "$key_public" ]]; then
-  refuse "the certificate and the key don't belong together." "$cert" "$key"
-fi
-cert_ids="$(openssl x509 -in "$cert" -noout -subject -issuer)"
-if [[ "$cert_ids" == $'subject=O=metatrader-docker, CN=localhost\nissuer=O=metatrader-docker, CN=localhost' ||
-  "$cert_ids" == $'subject=O=meta-trade-browser, CN=localhost\nissuer=O=meta-trade-browser, CN=localhost' ||
-  "$cert_ids" == $'subject=O=mt-browser, CN=localhost\nissuer=O=mt-browser, CN=localhost' ]]; then
-  cert_source="the container's own, in /config/ssl"
+  ## Validate port, user, and subfolder.
+  if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+    refuse "CUSTOM_HTTPS_PORT must be a port number, 1 to 65535." "CUSTOM_HTTPS_PORT=$port"
+  fi
+  port=$((10#$port))
+  if [[ ! "$user" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    refuse "CUSTOM_USER may contain only letters, digits, '.', '_' and '-'."
+  fi
+  if [[ ! "$subfolder" =~ ^/([A-Za-z0-9._~-]+/)*$ ]]; then
+    refuse "SUBFOLDER must start and end with '/' and contain only letters, digits, '.', '_', '~' and '-' between them." \
+      "SUBFOLDER=$subfolder"
+  fi
+
+  ## Validate allowed WebSocket origins.
+  IFS=',' read -r -a origins <<< "${SELKIES_ALLOWED_ORIGINS:-}"
+  for origin in "${origins[@]}"; do
+    origin="${origin%%|*}"
+    if [[ "${origin//[[:space:]]/}" == "*" ]]; then
+      refuse "SELKIES_ALLOWED_ORIGINS includes '*', which lets any website open the stream." \
+        "Leave it empty (same origin only), or list your proxy's origins."
+    fi
+  done
+
+  ## Validate file transfers and clipboard settings.
+  transfers="${SELKIES_FILE_TRANSFERS:-}"
+  transfers="${transfers,,}"
+  transfers="${transfers//[[:space:]]/}"
+  case "$transfers" in
+    "" | none | false) transfers=none ;;
+    true | upload,download | download,upload) transfers=upload,download ;;
+    upload | download) ;;
+    *)
+      refuse "SELKIES_FILE_TRANSFERS must be true, false, upload, download or upload,download." \
+        "It's '${SELKIES_FILE_TRANSFERS}', which Selkies would read as upload and download both on." ;;
+  esac
+  printf '%s' "$transfers" > "$env_dir/SELKIES_FILE_TRANSFERS"
+  # Sync sidebar file panel visibility with transfer setting.
+  if [[ "${SELKIES_UI_SIDEBAR_SHOW_FILES:-}" == auto ]]; then
+    if [[ "$transfers" == none ]]; then
+      printf 'false' > "$env_dir/SELKIES_UI_SIDEBAR_SHOW_FILES"
+    else
+      printf 'true' > "$env_dir/SELKIES_UI_SIDEBAR_SHOW_FILES"
+    fi
+  fi
+  # Determine upload/download directory (prefer mounted /mql5/Experts if writable).
+  files="$WINEPREFIX/drive_c/Program Files/MetaTrader 5/MQL5/Experts"
+  if [[ -d /mql5 ]] && s6-setuidgid abc mkdir -p /mql5/Experts 2> /dev/null &&
+    s6-setuidgid abc test -w /mql5/Experts; then
+    files=/mql5/Experts
+  fi
+  # Removed in 2.0.0. A warning, not a refusal, so an old compose file keeps trading.
+  if [[ -n "${FILE_MANAGER_PATH:-}" ]]; then
+    warn "FILE_MANAGER_PATH is no longer read (removed in 2.0.0). Uploads land in the EA folder's Experts when /mql5 is mounted and writable, otherwise in MetaTrader's own: here, $files."
+  fi
+  if ! s6-setuidgid abc mkdir -p "$files" 2> /dev/null; then
+    warn "the desktop's user can't create $files, so uploads there will fail."
+  fi
+  printf '%s' "$files" > "$env_dir/FILE_MANAGER_PATH"
+  # Normalize clipboard setting.
+  clipboard_raw="${SELKIES_ENABLE_CLIPBOARD-${SELKIES_CLIPBOARD_ENABLED-}}"
+  clipboard="${clipboard_raw%%|*}"
+  clipboard="${clipboard,,}"
+  clipboard="${clipboard//[[:space:]]/}"
+  if [[ -z "$clipboard_raw" ]]; then
+    clipboard=true
+  fi
+  case "$clipboard" in
+    true | false | in | out) ;;
+    *)
+      refuse "SELKIES_CLIPBOARD_ENABLED must be true, false, in or out." \
+        "It's '$clipboard_raw', which Selkies would read as on, both ways." ;;
+  esac
+
+  ## Validate TRUSTED_PROXIES.
+  trusted=()
+  if [[ -n "${TRUSTED_PROXIES:-}" ]]; then
+    if ! checked="$(python3 -I - "$TRUSTED_PROXIES" 2>&1 <<'EOF'
+import ipaddress
+import sys
+
+entries = sys.argv[1].replace(",", " ").split()
+for entry in entries:
+    try:
+        net = ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        sys.exit(f"'{entry}' isn't an IP address or a CIDR range.")
+    if net.prefixlen == 0:
+        sys.exit(f"'{entry}' covers every address.")
+    print(net)
+EOF
+  )"; then
+      refuse "TRUSTED_PROXIES: $checked" \
+        "List your proxies' IP addresses or CIDR ranges, such as 172.20.0.5 or 10.8.0.0/24."
+    fi
+    mapfile -t trusted <<< "$checked"
+  fi
+
+  ## Warn on unused plain HTTP port.
+  if [[ -n "${CUSTOM_PORT:-}" ]]; then
+    warn "CUSTOM_PORT is set, but there is no plain HTTP. Only HTTPS listens, on CUSTOM_HTTPS_PORT ($port)."
+  fi
+
+  ## Validate TLS certificate and private key in /config/ssl.
+  cert=/config/ssl/cert.pem
+  key=/config/ssl/cert.key
+  # Removed in 2.0.0. A warning, not a refusal, so an old compose file keeps trading.
+  if [[ -n "${TLS_CERT_FILE:-}" || -n "${TLS_KEY_FILE:-}" ]]; then
+    warn "TLS_CERT_FILE and TLS_KEY_FILE are no longer read (removed in 2.0.0). Mount your certificate and key at $cert and $key instead."
+  fi
+  if [[ ! -f "$cert" || ! -f "$key" ]]; then
+    refuse "no certificate in /config/ssl: cert.pem and cert.key must both be there." \
+      "To serve your own, mount both files, or neither."
+  fi
+  # Pre-validate certificate and key format for nginx.
+  if ! cert_public="$(openssl x509 -in "$cert" -noout -pubkey 2> /dev/null)"; then
+    refuse "$cert isn't a certificate nginx can read. It must be PEM."
+  fi
+  if ! key_public="$(openssl pkey -in "$key" -pubout -passin pass: 2> /dev/null)"; then
+    refuse "$key isn't a private key nginx can read. It must be PEM, without a passphrase."
+  fi
+  if [[ "$cert_public" != "$key_public" ]]; then
+    refuse "the certificate and the key don't belong together." "$cert" "$key"
+  fi
+  cert_ids="$(openssl x509 -in "$cert" -noout -subject -issuer)"
+  if [[ "$cert_ids" == $'subject=O=metatrader-docker, CN=localhost\nissuer=O=metatrader-docker, CN=localhost' ||
+    "$cert_ids" == $'subject=O=meta-trade-browser, CN=localhost\nissuer=O=meta-trade-browser, CN=localhost' ||
+    "$cert_ids" == $'subject=O=mt-browser, CN=localhost\nissuer=O=mt-browser, CN=localhost' ]]; then
+    cert_source="the container's own, in /config/ssl"
+  else
+    cert_source="yours, in /config/ssl"
+  fi
 else
-  cert_source="yours, in /config/ssl"
+  # The headless image's promise is that nothing listens.
+  if [[ "${MT_AI_AGENTS:-}" == true ]]; then
+    refuse_end="The container stops here instead of starting servers that listen."
+    refuse "MT_AI_AGENTS=true. MetaTrader's AI-agent servers would listen, and on the headless image nothing does." \
+      "Run them on the desktop image, or remove MT_AI_AGENTS."
+  fi
+  # linuxserver's base reads FILE__PASSWORD into the environment folder for every service.
+  # Nothing here reads it, so the password doesn't stay there in plain text.
+  if [[ -e "$env_dir/PASSWORD" ]]; then
+    rm -f "$env_dir/PASSWORD"
+    warn "a password is set (FILE__PASSWORD or PASSWORD), but the headless image has no desktop to log in to, so it isn't read."
+  fi
+  # A compose file written for the desktop image keeps its settings when only the image
+  # changes. Naming them shows that what they set up isn't there.
+  mapfile -t unused < <(compgen -e | grep -x -E 'CUSTOM_(HTTPS_|WS_)?PORT|CUSTOM_USER|TITLE|SUBFOLDER|TRUSTED_PROXIES|LISTEN_ADDRESS|HARDEN_DESKTOP|DEV_MODE|PIXELFLUX_WAYLAND|TLS_(CERT|KEY)_FILE|FILE_MANAGER_PATH|SELKIES_.*' | sort || true)
+  if (( ${#unused[@]} > 0 )); then
+    warn "desktop settings, which do nothing on the headless image: ${unused[*]}."
+  fi
 fi
 
 ## Enforce security boundaries and disallow unsafe settings.
+controller="The desktop"
+if [[ "$image" == headless ]]; then
+  controller="MetaTrader, and any EA in it,"
+fi
 cap_eff="$(awk '/^CapEff:/ { print $2 }' /proc/self/status)"
 if (( (16#$cap_eff >> 21) & 1 )); then
   refuse "the container has CAP_SYS_ADMIN (privileged mode, or cap_add SYS_ADMIN)." \
-    "The desktop would then control the host. Remove 'privileged' and SYS_ADMIN."
+    "$controller would then control the host. Remove 'privileged' and SYS_ADMIN."
 fi
 docker_socket=no
 if [[ -S /var/run/docker.sock || -S /run/docker.sock ]]; then
@@ -256,55 +285,63 @@ while read -r _ _ _ _ mount_point _; do
   fi
 done < /proc/self/mountinfo
 if [[ "$docker_socket" == yes ]]; then
-  refuse "the Docker socket is mounted. The desktop would then control the host."
+  refuse "the Docker socket is mounted. $controller would then control the host."
 fi
-if [[ -n "${DEV_MODE+x}" ]]; then
-  refuse "DEV_MODE is set. The base would install Node.js and run a development server at every start."
-fi
-wayland="${PIXELFLUX_WAYLAND:-}"
-if [[ "${wayland,,}" == true ]]; then
-  refuse "PIXELFLUX_WAYLAND=true. This image runs X11 only: in Wayland mode MetaTrader never starts."
-fi
-selkies_mode="${SELKIES_MODE:-}"
-selkies_mode="${selkies_mode%%|*}"
-if [[ "${selkies_mode,,}" == *webrtc* ]] || selkies_true "${SELKIES_ENABLE_DUAL_MODE:-}"; then
-  refuse "WebRTC streaming (SELKIES_MODE=webrtc or SELKIES_ENABLE_DUAL_MODE=true)." \
-    "WebRTC needs UDP ports, and by default sends the stream through public STUN and TURN servers."
-fi
-if [[ -n "${SELKIES_COMPUTER_USE_BIND:-}" ]]; then
-  refuse "SELKIES_COMPUTER_USE_BIND starts another HTTP server, on a port of its own, outside nginx's login."
-fi
-if [[ "${SELKIES_UNIX_SOCKET:-}" != "$socket" ]]; then
-  refuse "SELKIES_UNIX_SOCKET must stay $socket. nginx's site and the socket folder are made for it."
-fi
-# Disable Selkies basic auth (authentication is handled by nginx).
-if selkies_true "${SELKIES_ENABLE_BASIC_AUTH:-}"; then
-  refuse "SELKIES_ENABLE_BASIC_AUTH=true. nginx does the login, and Selkies never gets the password, so it couldn't start."
-fi
-if [[ -z "${SELKIES_ENABLE_BASIC_AUTH:-}" ]]; then
-  printf 'false' > "$env_dir/SELKIES_ENABLE_BASIC_AUTH"
+if [[ "$image" == desktop ]]; then
+  if [[ -n "${DEV_MODE+x}" ]]; then
+    refuse "DEV_MODE is set. The base would install Node.js and run a development server at every start."
+  fi
+  wayland="${PIXELFLUX_WAYLAND:-}"
+  if [[ "${wayland,,}" == true ]]; then
+    refuse "PIXELFLUX_WAYLAND=true. This image runs X11 only: in Wayland mode MetaTrader never starts."
+  fi
+  selkies_mode="${SELKIES_MODE:-}"
+  selkies_mode="${selkies_mode%%|*}"
+  if [[ "${selkies_mode,,}" == *webrtc* ]] || selkies_true "${SELKIES_ENABLE_DUAL_MODE:-}"; then
+    refuse "WebRTC streaming (SELKIES_MODE=webrtc or SELKIES_ENABLE_DUAL_MODE=true)." \
+      "WebRTC needs UDP ports, and by default sends the stream through public STUN and TURN servers."
+  fi
+  if [[ -n "${SELKIES_COMPUTER_USE_BIND:-}" ]]; then
+    refuse "SELKIES_COMPUTER_USE_BIND starts another HTTP server, on a port of its own, outside nginx's login."
+  fi
+  if [[ "${SELKIES_UNIX_SOCKET:-}" != "$socket" ]]; then
+    refuse "SELKIES_UNIX_SOCKET must stay $socket. nginx's site and the socket folder are made for it."
+  fi
+  # Disable Selkies basic auth (authentication is handled by nginx).
+  if selkies_true "${SELKIES_ENABLE_BASIC_AUTH:-}"; then
+    refuse "SELKIES_ENABLE_BASIC_AUTH=true. nginx does the login, and Selkies never gets the password, so it couldn't start."
+  fi
+  if [[ -z "${SELKIES_ENABLE_BASIC_AUTH:-}" ]]; then
+    printf 'false' > "$env_dir/SELKIES_ENABLE_BASIC_AUTH"
+  fi
 fi
 
 ## Warn on relaxed security options.
-harden="${HARDEN_DESKTOP:-}"
-if [[ "${harden,,}" != true ]]; then
-  warn "HARDEN_DESKTOP is off: the desktop gets terminals back, and sudo too without no-new-privileges."
-fi
-if selkies_true "${SELKIES_COMMAND_ENABLED:-}"; then
-  warn "SELKIES_COMMAND_ENABLED=true: the web page can run commands on the desktop, as a terminal would."
+if [[ "$image" == desktop ]]; then
+  harden="${HARDEN_DESKTOP:-}"
+  if [[ "${harden,,}" != true ]]; then
+    warn "HARDEN_DESKTOP is off: the desktop gets terminals back, and sudo too without no-new-privileges."
+  fi
+  if selkies_true "${SELKIES_COMMAND_ENABLED:-}"; then
+    warn "SELKIES_COMMAND_ENABLED=true: the web page can run commands on the desktop, as a terminal would."
+  fi
 fi
 if [[ -n "${DOCKER_MODS:-}" ]]; then
   warn "DOCKER_MODS is set: linuxserver's mods run as root at every start, and aren't tested with this image."
 fi
 if [[ "$(awk '/^NoNewPrivs:/ { print $2 }' /proc/self/status)" != 1 ]]; then
-  warn "no-new-privileges is off. It's what keeps a desktop session from becoming root."
+  if [[ "$image" == desktop ]]; then
+    warn "no-new-privileges is off. It's what keeps a desktop session from becoming root."
+  else
+    warn "no-new-privileges is off. It keeps MetaTrader and its EAs from gaining privileges through setuid programs."
+  fi
 fi
 config_mode="$(stat -c '%a' /config)"
 if (( 8#$config_mode & 8#007 )); then
   warn "/config is open to other users on the host (mode $config_mode). It holds saved broker logins: run 'chmod 700' on the host folder."
 fi
 
-# 3. Detect host networking and configure listen address.
+# 3. Detect host networking and, on the desktop image, configure listen address.
 host_network=no
 for dev in /sys/class/net/*; do
   name="${dev##*/}"
@@ -313,74 +350,82 @@ for dev in /sys/class/net/*; do
     break
   fi
 done
-if [[ -n "${LISTEN_ADDRESS:-}" ]]; then
-  if ! address="$(python3 -I -c 'import ipaddress, sys; print(ipaddress.ip_address(sys.argv[1]))' "$LISTEN_ADDRESS" 2>/dev/null)"; then
-    refuse "LISTEN_ADDRESS must be one IP address." "LISTEN_ADDRESS=$LISTEN_ADDRESS"
+if [[ "$image" == desktop ]]; then
+  if [[ -n "${LISTEN_ADDRESS:-}" ]]; then
+    if ! address="$(python3 -I -c 'import ipaddress, sys; print(ipaddress.ip_address(sys.argv[1]))' "$LISTEN_ADDRESS" 2>/dev/null)"; then
+      refuse "LISTEN_ADDRESS must be one IP address." "LISTEN_ADDRESS=$LISTEN_ADDRESS"
+    fi
+  elif [[ "$host_network" == yes ]]; then
+    address=127.0.0.1
+  else
+    address=0.0.0.0
   fi
-elif [[ "$host_network" == yes ]]; then
-  address=127.0.0.1
-else
-  address=0.0.0.0
-fi
-if [[ "$address" == *:* ]]; then
-  listen="[$address]:$port"
-else
-  listen="$address:$port"
+  if [[ "$address" == *:* ]]; then
+    listen="[$address]:$port"
+  else
+    listen="$address:$port"
+  fi
 fi
 if [[ "$host_network" == yes ]]; then
-  warn "host networking: only nginx listens, on $listen, but MetaTrader and EAs can reach whatever listens on the host's own loopback."
+  if [[ "$image" == desktop ]]; then
+    warn "host networking: only nginx listens, on $listen, but MetaTrader and EAs can reach whatever listens on the host's own loopback."
+  else
+    warn "host networking: nothing listens, but MetaTrader and EAs can reach whatever listens on the host's own loopback."
+  fi
 fi
 if [[ "${MT_AI_AGENTS:-}" == true && "$host_network" == yes ]]; then
   warn "MT_AI_AGENTS=true with host networking: MetaTrader's AI-agent servers listen on the host's loopback, protected only by their API key."
 fi
 
-# 4. Configure permissions for Selkies Unix socket directory (abc:mtsock 2750).
-mkdir -p "$socket_dir"
-chown abc:mtsock "$socket_dir"
-chmod 0750 "$socket_dir"
-s6-setuidgid abc chmod g+s "$socket_dir"
-if [[ "$(stat -c '%a %U %G' "$socket_dir")" != "2750 abc mtsock" ]]; then
-  refuse "couldn't prepare $socket_dir for Selkies' socket." "$(stat -c '%A %U %G' "$socket_dir")"
-fi
+if [[ "$image" == desktop ]]; then
+  # 4. Configure permissions for Selkies Unix socket directory (abc:mtsock 2750).
+  mkdir -p "$socket_dir"
+  chown abc:mtsock "$socket_dir"
+  chmod 0750 "$socket_dir"
+  s6-setuidgid abc chmod g+s "$socket_dir"
+  if [[ "$(stat -c '%a %U %G' "$socket_dir")" != "2750 abc mtsock" ]]; then
+    refuse "couldn't prepare $socket_dir for Selkies' socket." "$(stat -c '%A %U %G' "$socket_dir")"
+  fi
 
-# 5. Generate SHA-512 crypt htpasswd for nginx (0640 root:www-data).
-hash="$(printf '%s\n' "$password" | openssl passwd -6 -stdin)"
-(
-  umask 077
-  printf '%s:%s\n' "$user" "$hash" > "$htpasswd.new"
-)
-chown root:www-data "$htpasswd.new"
-chmod 0640 "$htpasswd.new"
-mv -f "$htpasswd.new" "$htpasswd"
+  # 5. Generate SHA-512 crypt htpasswd for nginx (0640 root:www-data).
+  hash="$(printf '%s\n' "$password" | openssl passwd -6 -stdin)"
+  (
+    umask 077
+    printf '%s:%s\n' "$user" "$hash" > "$htpasswd.new"
+  )
+  chown root:www-data "$htpasswd.new"
+  chmod 0640 "$htpasswd.new"
+  mv -f "$htpasswd.new" "$htpasswd"
 
-# 6. Purge plaintext password from environment.
-rm -f "$env_dir/PASSWORD"
-unset password hash
+  # 6. Purge plaintext password from environment.
+  rm -f "$env_dir/PASSWORD"
+  unset password hash
 
-# 7. Render nginx site and healthcheck endpoints.
-mkdir -p "$conf_dir"
-printf 'ok\n' > "$conf_dir/healthz"
-: > "$conf_dir/allow.conf"
-: > "$conf_dir/trusted-proxies.geo"
-for net in "${trusted[@]}"; do
-  printf 'allow %s;\n' "$net" >> "$conf_dir/allow.conf"
-  printf '%s 1;\n' "$net" >> "$conf_dir/trusted-proxies.geo"
-done
-if (( ${#trusted[@]} > 0 )); then
-  printf 'deny all;\n' >> "$conf_dir/allow.conf"
+  # 7. Render nginx site and healthcheck endpoints.
+  mkdir -p "$conf_dir"
+  printf 'ok\n' > "$conf_dir/healthz"
+  : > "$conf_dir/allow.conf"
+  : > "$conf_dir/trusted-proxies.geo"
+  for net in "${trusted[@]}"; do
+    printf 'allow %s;\n' "$net" >> "$conf_dir/allow.conf"
+    printf '%s 1;\n' "$net" >> "$conf_dir/trusted-proxies.geo"
+  done
+  if (( ${#trusted[@]} > 0 )); then
+    printf 'deny all;\n' >> "$conf_dir/allow.conf"
+  fi
+  if [[ "$subfolder" == / ]]; then
+    : > "$conf_dir/outside-subfolder.conf"
+  else
+    printf 'location / {\n  return 404;\n}\n' > "$conf_dir/outside-subfolder.conf"
+  fi
+  sed \
+    -e "s|MT_LISTEN|$listen|g" \
+    -e "s|MT_CERT|$cert|g" \
+    -e "s|MT_KEY|$key|g" \
+    -e "s|MT_SUBFOLDER|$subfolder|g" \
+    -e "s|MT_SOCKET|$socket|g" \
+    "$template" > "$site"
 fi
-if [[ "$subfolder" == / ]]; then
-  : > "$conf_dir/outside-subfolder.conf"
-else
-  printf 'location / {\n  return 404;\n}\n' > "$conf_dir/outside-subfolder.conf"
-fi
-sed \
-  -e "s|MT_LISTEN|$listen|g" \
-  -e "s|MT_CERT|$cert|g" \
-  -e "s|MT_KEY|$key|g" \
-  -e "s|MT_SUBFOLDER|$subfolder|g" \
-  -e "s|MT_SOCKET|$socket|g" \
-  "$template" > "$site"
 
 # 8. Start the status reader (MT_HEALTH, mt status) at the journal's current end, so it never
 # reads history from before this start: a day of tick warnings can pass 400 MB.
@@ -402,18 +447,15 @@ printf '{"file": "%s", "offset": %d}\n' "$journal" "$offset" > /run/mt/status/st
 chown abc:abc /run/mt/status/state.json
 chmod 0600 /run/mt/status/state.json
 
-# 9. Test nginx configuration.
-if ! nginx_test="$(nginx -t 2>&1)"; then
-  mapfile -t lines <<< "$nginx_test"
-  refuse "nginx rejected its configuration:" "${lines[@]}"
+if [[ "$image" == desktop ]]; then
+  # 9. Test nginx configuration.
+  if ! nginx_test="$(nginx -t 2>&1)"; then
+    mapfile -t lines <<< "$nginx_test"
+    refuse "nginx rejected its configuration:" "${lines[@]}"
+  fi
 fi
 
 # 10. Log startup summary.
-if (( ${#trusted[@]} > 0 )); then
-  allowed="only ${trusted[*]}"
-else
-  allowed="anyone who can reach the port (TRUSTED_PROXIES isn't set)"
-fi
 if [[ "${MT_AI_AGENTS:-}" == true ]]; then
   agents="on (MT_AI_AGENTS=true)"
 else
@@ -426,21 +468,42 @@ elif python_left="$(cat "$WINEPREFIX/.python-installed" 2> /dev/null)" && [[ -n 
 else
   python_state="off"
 fi
-transfers_shown="$transfers"
-if [[ "$transfers" != none ]]; then
-  transfers_shown="$transfers, in $files"
+if [[ "$image" == desktop ]]; then
+  if (( ${#trusted[@]} > 0 )); then
+    allowed="only ${trusted[*]}"
+  else
+    allowed="anyone who can reach the port (TRUSTED_PROXIES isn't set)"
+  fi
+  transfers_shown="$transfers"
+  if [[ "$transfers" != none ]]; then
+    transfers_shown="$transfers, in $files"
+  fi
+  log "Listening on https://$listen$subfolder (HTTPS only). Host networking: $host_network."
+  log "Login: user '$user', password $password_source, kept as a SHA-512 hash that only nginx can read."
+  log "Certificate: $cert_source. Clients allowed: $allowed."
+  log "Stream: same origin${SELKIES_ALLOWED_ORIGINS:+ and ${SELKIES_ALLOWED_ORIGINS}}; WebSockets only. Clipboard: $clipboard. File transfers: $transfers_shown."
+else
+  log "Headless: no desktop, and nothing listens. Set MetaTrader up on the desktop image, on the same /config. Host networking: $host_network."
 fi
-log "Listening on https://$listen$subfolder (HTTPS only). Host networking: $host_network."
-log "Login: user '$user', password $password_source, kept as a SHA-512 hash that only nginx can read."
-log "Certificate: $cert_source. Clients allowed: $allowed."
-log "Stream: same origin${SELKIES_ALLOWED_ORIGINS:+ and ${SELKIES_ALLOWED_ORIGINS}}; WebSockets only. Clipboard: $clipboard. File transfers: $transfers_shown."
-case "$health_level" in
-  running) health_shown="MetaTrader and the desktop" ;;
-  connected) health_shown="MetaTrader, the desktop and the trade server (MT_HEALTH=connected)" ;;
-  trading) health_shown="MetaTrader, the desktop, the trade server, Algo Trading and the EAs (MT_HEALTH=trading)" ;;
-esac
+if [[ "$image" == desktop ]]; then
+  case "$health_level" in
+    running) health_shown="MetaTrader and the desktop" ;;
+    connected) health_shown="MetaTrader, the desktop and the trade server (MT_HEALTH=connected)" ;;
+    trading) health_shown="MetaTrader, the desktop, the trade server, Algo Trading and the EAs (MT_HEALTH=trading)" ;;
+  esac
+else
+  case "$health_level" in
+    running) health_shown="MetaTrader" ;;
+    connected) health_shown="MetaTrader and the trade server (MT_HEALTH=connected)" ;;
+    trading) health_shown="MetaTrader, the trade server, Algo Trading and the EAs (MT_HEALTH=trading)" ;;
+  esac
+fi
 log "MetaTrader's AI-agent servers: $agents. Python: $python_state."
-log "Health check: $health_shown. The desktop's part is /healthz on /run/mt/health.sock (plain HTTP, inside the container only)."
+if [[ "$image" == desktop ]]; then
+  log "Health check: $health_shown. The desktop's part is /healthz on /run/mt/health.sock (plain HTTP, inside the container only)."
+else
+  log "Health check: $health_shown."
+fi
 # days <n>: "1 day" or "<n> days".
 days() { if ((10#$1 == 1)); then echo "1 day"; else echo "$((10#$1)) days"; fi; }
 journal_shown="kept, every day of it, as MetaTrader leaves it"
