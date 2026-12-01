@@ -18,7 +18,7 @@ Anyone who reaches the desktop can trade on your account and read the logins Met
 | Another container on the same Docker network | Only the login | The password; [`TRUSTED_PROXIES`](settings.md#reverse-proxy-vpn-and-host-networking) narrows it to your proxy |
 | Code running inside the container (your EAs, your Python) | Yes | Nothing: Wine isn't a sandbox, so it has your rights. Run only code you trust |
 
-Only HTTPS on port 3001 listens. There's no remote Python server: RPyC servers such as mt5linux's run in RPyC's "classic" mode, which executes any Python code a client sends, so anyone who reaches that port controls the container, its trades and its saved logins.
+Only HTTPS on port 3001 listens. On the [headless image](operations.md#lockdown), nothing listens at all, not even on the container's loopback, so only the last row applies. There's no remote Python server: RPyC servers such as mt5linux's run in RPyC's "classic" mode, which executes any Python code a client sends, so anyone who reaches that port controls the container, its trades and its saved logins.
 
 ### Check your own setup
 
@@ -53,6 +53,8 @@ cosign verify ghcr.io/blunan/metatrader-docker@sha256:<digest> \
 
 Pin the verified digest in `compose.yaml` (or `docker run`): `ghcr.io/blunan/metatrader-docker:2026.11.0@sha256:<digest>`.
 
+The headless image is signed by the same workflow: inspect its tag, such as `2026.11.0-headless`, and verify its digest with the same identity.
+
 The Docker Hub mirror carries the same digest, signed by the same workflow. To pull from it, swap the image name and keep the identity:
 
 ```sh
@@ -84,7 +86,7 @@ For firewalls restricting outbound egress:
 | Build | `security.debian.org` | Debian security updates (`apt-get upgrade`) |
 | Build | `deb.nodesource.com` | NodeSource repository in upstream base image (`apt-get update`) |
 | Build | `download.mql5.com` | MetaTrader installer and binary components |
-| Initial boot | `msedge.sf.dl.delivery.mp.microsoft.com` | Microsoft Edge WebView2 installer |
+| Initial boot (desktop image) | `msedge.sf.dl.delivery.mp.microsoft.com` | Microsoft Edge WebView2 installer |
 | Initial boot | `www.microsoft.com` | CRL revocation lists for Microsoft signature verification |
 | Initial boot & background | `config.edge.skype.com`, `msedge.api.cdp.microsoft.com`, `msedge.f.tlu.dl.delivery.mp.microsoft.com` | Edge Update service |
 | Initial boot | `download.mql5.com` | MetaTrader installer and binary components |
@@ -98,4 +100,4 @@ For firewalls restricting outbound egress:
 
 ## MetaTrader's AI-agent servers
 
-MetaTrader and MetaEditor can run Model Context Protocol (MCP) servers on container loopback (MetaTrader: 22346, MetaEditor: 22345), protected by an API key stored in `Config/assistant.ini`. These servers are disabled by default and enabled only when `MT_AI_AGENTS=true`. With host networking, these ports bind directly to the server's loopback interface.
+MetaTrader and MetaEditor can run Model Context Protocol (MCP) servers on container loopback (MetaTrader: 22346, MetaEditor: 22345), protected by an API key stored in `Config/assistant.ini`. These servers are disabled by default and enabled only when `MT_AI_AGENTS=true`. With host networking, these ports bind directly to the server's loopback interface. The headless image refuses `MT_AI_AGENTS=true`, since nothing listens there; on a `/config` from the desktop image, it turns the servers off.

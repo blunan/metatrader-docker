@@ -1,7 +1,7 @@
 #!/bin/bash
-# install-wine.sh: installs the pinned WineHQ staging release, checked against WineHQ's signing
-# key, and strips its debug symbols. A script rather than a Dockerfile step, so every image built
-# here gets the same Wine and a /config moves between them.
+# install-wine.sh [package...]: installs the pinned WineHQ staging release, plus the given Debian
+# packages in the same apt run, for both images. One script, so the desktop and headless images
+# get the same Wine, checked against the same signing key, and a /config moves between them.
 # Reads WINE_VERSION and STRIP_WINE_DEBUG from the Dockerfile's build arguments.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -17,9 +17,16 @@ echo "deb [arch=amd64,i386 signed-by=/etc/apt/keyrings/winehq-archive.gpg] https
   > /etc/apt/sources.list.d/winehq.list
 dpkg --add-architecture i386
 apt-get update
+
+# The strip needs binutils; a base without it gets it for this run only.
+build_only=()
+if [[ "$STRIP_WINE_DEBUG" == true ]] && ! command -v strip > /dev/null; then
+  build_only=(binutils)
+fi
 apt-get install -y --no-install-recommends \
   winehq-staging="$WINE_VERSION" wine-staging="$WINE_VERSION" \
-  wine-staging-amd64="$WINE_VERSION" wine-staging-i386:i386="$WINE_VERSION"
+  wine-staging-amd64="$WINE_VERSION" wine-staging-i386:i386="$WINE_VERSION" \
+  "$@" "${build_only[@]}"
 apt-mark hold winehq-staging wine-staging wine-staging-amd64 wine-staging-i386
 
 if [[ "$STRIP_WINE_DEBUG" == true ]]; then
@@ -36,4 +43,7 @@ if [[ "$STRIP_WINE_DEBUG" == true ]]; then
     test "$(head -c 80 "$f" | tail -c 16)" = "Wine builtin DLL"
   done
   echo "Stripped debug information from $count Wine DLLs: $before MB -> $(du -sm "$lib" | cut -f1) MB"
+fi
+if (( ${#build_only[@]} > 0 )); then
+  apt-get purge -y --auto-remove "${build_only[@]}"
 fi

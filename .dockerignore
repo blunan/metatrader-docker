@@ -3,4 +3,5 @@
 *
 !root/
 !root-desktop/
+!root-headless/
 !build/

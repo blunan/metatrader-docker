@@ -1,0 +1,11 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# svc-xvfb: the headless image's virtual display, which Wine needs to run MetaTrader. Nobody
+# views it. It listens only on its socket file in /tmp/.X11-unix: no TCP, and no abstract
+# socket, which host networking would share with the host. -displayfd 3 tells s6 it's ready.
+set -euo pipefail
+
+rm -f /tmp/.X1-lock
+install -d -m 1777 /tmp/.X11-unix
+exec s6-setuidgid abc Xvfb "${DISPLAY:-:1}" -screen 0 1024x768x24 -dpi 96 \
+  -nolisten tcp -nolisten local -displayfd 3

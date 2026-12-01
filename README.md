@@ -34,6 +34,7 @@ Runs under WineHQ staging on [linuxserver.io's Selkies desktop](https://github.c
 - 🐍 **Optional Python** — set `MT_PYTHON=true` to install Windows Python and MetaQuotes' `MetaTrader5` package for Python scripting.
 - 💾 **Graceful shutdown** — saves charts and settings across stops; automatically relaunches on unexpected exit.
 - 🩺 **Trading status** — opt-in `MT_HEALTH=trading` turns the container unhealthy when MetaTrader stays offline, Algo Trading is off, or no EA is loaded; `mt status` shows the details.
+- 🔒 **Headless lockdown** — set an account up in the browser, then run it on the `-headless` image of the same build: no desktop, nothing listening, less than half the size.
 
 > [!NOTE]
 > Not affiliated with or endorsed by MetaQuotes or Microsoft.
@@ -114,7 +115,7 @@ Browse to `https://localhost:3001` and accept the self-signed certificate (see g
 | 🌍 [Access and reverse proxy](https://metatrader-docker.blunan.com/access/) | SSH tunnel, VPN, Tailscale, Caddy, nginx, Traefik, cloudflared, custom certificates, and host networking |
 | ⚙️ [Folders and settings](https://metatrader-docker.blunan.com/settings/) | Volume mounts, several accounts, backups, environment variables, validation rules, and warnings |
 | 🖱️ [Using MetaTrader](https://metatrader-docker.blunan.com/using/) | Clipboard, audio, shortcuts, MetaEditor, HTML panes, memory sizing, and Python scripting |
-| 🔄 [Operations and updates](https://metatrader-docker.blunan.com/operations/) | Graceful shutdown, restarts, health check, image tags, updates, backups, bringing your data from Windows, and LiveUpdate |
+| 🔄 [Operations and updates](https://metatrader-docker.blunan.com/operations/) | Graceful shutdown, restarts, health check, headless lockdown, image tags, updates, backups, bringing your data from Windows, and LiveUpdate |
 | 🩺 [Troubleshooting](https://metatrader-docker.blunan.com/troubleshooting/) | Log locations, common failures, MetaTrader's error messages, and benign startup warnings |
 | 🔏 [Security and verification](https://metatrader-docker.blunan.com/verify/) | What the defaults protect against, image digest pinning, Cosign verification, outbound traffic, and AI-agent servers |
 | 🛠️ [Build it yourself](https://metatrader-docker.blunan.com/building/) | Docker builds, test suite, CI workflows, and documentation preview |
@@ -127,4 +128,4 @@ Contributions, issues, and feature requests are welcome. There's no dev containe
 
 Copyright (c) 2026 Brayan Luna. Released under the [MIT License](https://github.com/blunan/metatrader-docker/blob/main/LICENSE); versions up to 1.1.9 were released under GPL-3.0.
 
-The image is built on [linuxserver.io's](https://www.linuxserver.io/) Selkies base image (GPL-3.0; [support their work](https://www.linuxserver.io/donate/)) and includes Wine (LGPL) and Debian packages, each under its own license; the image's [SBOM](https://metatrader-docker.blunan.com/verify/#sbom-and-build-provenance) lists them. During initial setup, the container downloads MetaTrader 5 and Edge WebView2 Runtime from their publishers (and Python and its packages if `MT_PYTHON=true`), which are subject to their own license terms. Not affiliated with or endorsed by MetaQuotes or Microsoft.
+The image is built on [linuxserver.io's](https://www.linuxserver.io/) Selkies base image, and the headless one on their Debian base image (both GPL-3.0; [support their work](https://www.linuxserver.io/donate/)). Both include Wine (LGPL) and Debian packages, each under its own license; each image's [SBOM](https://metatrader-docker.blunan.com/verify/#sbom-and-build-provenance) lists them. During initial setup, the container downloads MetaTrader 5 and Edge WebView2 Runtime from their publishers (and Python and its packages if `MT_PYTHON=true`), which are subject to their own license terms. Not affiliated with or endorsed by MetaQuotes or Microsoft.

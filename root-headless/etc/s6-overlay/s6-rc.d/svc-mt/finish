@@ -1,0 +1,8 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# svc-mt finish: when the container stops (mt-stop has closed MetaTrader), ends Wine's own
+# processes before svc-xvfb takes the display away, as the desktop's svc-de does for its
+# descendants. Any other exit leaves them: after a LiveUpdate, MetaTrader runs on in them.
+if [[ -e /run/mt/stopping ]]; then
+  s6-setuidgid abc timeout 4 wineserver -k 2> /dev/null || true
+fi

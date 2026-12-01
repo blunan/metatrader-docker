@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# Integration tests for the headless image: nothing listens, the host-safety refusals, the
+# startup summary and the health check. Runs containers on an isolated internal network without
+# internet access, so MetaTrader isn't installed; Wine's own services run, which is what could
+# listen before MetaTrader does. MetaTrader itself is covered by tests/canary.sh.
+#
+# Usage: tests/headless.sh [--host] [image]
+#   --host  Includes the host-networking test (reads this machine's listeners)
+#   image   Container image to test (default: metatrader-docker:dev-headless)
+set -euo pipefail
+
+host_test=no
+if [[ "${1:-}" == --host ]]; then
+  host_test=yes
+  shift
+fi
+image="${1:-metatrader-docker:dev-headless}"
+
+run="mt-headless-$$"
+net="$run-net"
+tmp="$(mktemp -d)"
+passes=0
+failures=0
+
+# Every 'docker rm' here takes -v: the base image declares /config a volume, so each container
+# gets an anonymous one, which would otherwise stay behind on the machine.
+cleanup() {
+  docker ps -aq --filter "name=^$run-" | xargs -r docker rm -f -v > /dev/null 2>&1 || true
+  docker network rm "$net" > /dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+pass() {
+  passes=$((passes + 1))
+  printf '  ok    %s\n' "$1"
+}
+fail() {
+  failures=$((failures + 1))
+  printf '  FAIL  %s\n' "$1"
+}
+# check <description> <expected> <actual>
+check() {
+  if [[ "$3" == "$2" ]]; then
+    pass "$1"
+  else
+    fail "$1: expected '$2', got '$3'"
+  fi
+}
+
+# Hardening profile matching compose.yaml defaults.
+hardening=(
+  --memory 1g --cpus 1 --pids-limit 1024 --shm-size 256m
+  --security-opt no-new-privileges:true
+  --cap-drop ALL
+  --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER
+  --cap-add SETUID --cap-add SETGID --cap-add KILL
+)
+printf '%s\n' 'headless-test-password-1' > "$tmp/password"
+: > "$tmp/docker.sock"
+
+# start <name> [docker run options...]
+start() {
+  local name="$run-$1"
+  shift
+  docker run -d --name "$name" --network "$net" "${hardening[@]}" "$@" "$image" > /dev/null
+}
+
+# logged <name> <text>: the container's log has <text>. The log is read whole first: grep -q
+# stopping early would end docker logs with SIGPIPE, which pipefail reports as no match.
+logged() {
+  local logs
+  logs="$(docker logs "$run-$1" 2>&1)"
+  grep -qF -- "$2" <<< "$logs"
+}
+
+# until_logged <name> <text> <seconds>
+until_logged() {
+  local _
+  for _ in $(seq 1 "$3"); do
+    logged "$1" "$2" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# refused <description> <reason> [docker run options...]: the container stops at init-mt-access
+# with <reason> in its log.
+refused() {
+  local name="$run-refused" state reason
+  docker run -d --name "$name" --network "$net" "${hardening[@]}" "${@:3}" "$image" > /dev/null
+  timeout 60 docker wait "$name" > /dev/null 2>&1 || true
+  state="$(docker inspect -f '{{.State.Status}}' "$name")"
+  reason="$(docker logs "$name" 2>&1 | grep -F '[mt-access] REFUSED:' || true)"
+  if [[ "$state" == exited ]] && grep -qF -- "$2" <<< "$reason"; then
+    pass "$1"
+  else
+    fail "$1: state '$state', reason '${reason:-none}'"
+  fi
+  docker rm -f -v "$name" > /dev/null 2>&1 || true
+}
+
+# What could take a connection in a network namespace: TCP sockets in LISTEN, UDP sockets without
+# a peer, and listening abstract Unix sockets (an @ name, which host networking would share with
+# the host). The headless image has no ss, so it's read from /proc. The script runs in the
+# container's shell, so it's single-quoted here.
+# shellcheck disable=SC2016
+listen_script='
+  for f in tcp tcp6; do awk -v f="$f" "NR > 1 && \$4 == \"0A\" { print f, \$2 }" /proc/net/$f; done
+  for f in udp udp6; do awk -v f="$f" "NR > 1 && \$3 ~ /^0+:0000$/ { print f, \$2 }" /proc/net/$f; done
+  awk "NR > 1 && \$4 == \"00010000\" && \$8 ~ /^@/ { print \"unix\", \$8 }" /proc/net/unix'
+
+# listeners <name>: the container's listeners, without Docker's DNS (127.0.0.11).
+listeners() {
+  docker exec "$run-$1" sh -c "$listen_script" |
+    grep -v -E '^(tcp|udp)6? 0B00007F:' | sort -u | tr '\n' ' ' | sed 's/ $//'
+}
+
+# host_listeners: the listeners in the namespace host-network containers share: the host's own
+# on Linux, the VM's on Docker Desktop.
+host_listeners() {
+  docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges:true \
+    --entrypoint sh "$image" -c "$listen_script" | sort -u
+}
+
+# wine_up <name>: starts a Wine program, which starts the same services MetaTrader runs with
+# (services.exe, rpcss.exe, explorer.exe), and waits up to a minute for them.
+wine_up() {
+  local _
+  docker exec -d -u abc "$run-$1" wine notepad
+  for _ in $(seq 1 60); do
+    if docker exec "$run-$1" pgrep -f 'rpcss\.exe' > /dev/null; then
+      echo yes
+      return
+    fi
+    sleep 1
+  done
+  echo no
+}
+
+docker network create --internal "$net" > /dev/null
+
+echo "H1: start and summary"
+start main -e FILE__PASSWORD=/run/secrets/password -v "$tmp/password:/run/secrets/password:ro" \
+  -e TRUSTED_PROXIES=10.8.0.0/24 -e SELKIES_FILE_TRANSFERS=true
+if until_logged main '[mt-access] Headless: no desktop, and nothing listens.' 60; then
+  pass "H1: summary says nothing listens"
+else
+  fail "H1: no summary line"
+  docker logs "$run-main" 2>&1 | tail -n 20 | sed 's/^/    /'
+fi
+check "H1: health check summary" yes \
+  "$(logged main '[mt-access] Health check: MetaTrader.' && echo yes || echo no)"
+check "H1: no nginx, Selkies or PulseAudio in the image" "" \
+  "$(docker exec "$run-main" sh -c 'command -v nginx selkies pulseaudio' || true)"
+
+echo "H2: settings for the desktop"
+check "H2: password warning" yes \
+  "$(logged main 'a password is set (FILE__PASSWORD or PASSWORD), but the headless image has no desktop' && echo yes || echo no)"
+check "H2: password not in the environment folder" no \
+  "$(docker exec "$run-main" test -e /run/s6/container_environment/PASSWORD && echo yes || echo no)"
+check "H2: other desktop settings named" yes \
+  "$(logged main 'desktop settings, which do nothing on the headless image: SELKIES_FILE_TRANSFERS TRUSTED_PROXIES.' && echo yes || echo no)"
+
+echo "H3: nothing listens, with Wine running"
+# Without internet the MetaTrader download fails once Wine has made its prefix. Wine's services
+# are then what could listen here.
+if until_logged main 'the MetaTrader download failed' 300; then
+  pass "H3: Wine made its prefix and tried the download"
+else
+  fail "H3: no download attempt within 5 minutes"
+fi
+check "H3: Wine's services run" yes "$(wine_up main)"
+check "H3: X display (svc-xvfb) runs" yes \
+  "$(docker exec "$run-main" pgrep -x Xvfb > /dev/null && echo yes || echo no)"
+check "H3: nothing listens (TCP, UDP or abstract Unix sockets)" "" "$(listeners main)"
+docker exec -u abc "$run-main" wineserver -k > /dev/null 2>&1 || true
+
+echo "H4: health check without MetaTrader"
+check "H4: unhealthy, MetaTrader isn't running" "MetaTrader isn't running" \
+  "$(docker exec "$run-main" /opt/mt/healthcheck.sh || true)"
+
+echo "H5: refusals"
+refused "H5: the Docker socket mounted" "Docker socket is mounted" -v "$tmp/docker.sock:/var/run/docker.sock:ro"
+refused "H5: SYS_ADMIN (privileged)" "CAP_SYS_ADMIN" --cap-add SYS_ADMIN
+refused "H5: MT_AI_AGENTS=true (its servers would listen)" "MT_AI_AGENTS=true. MetaTrader's AI-agent servers would listen" \
+  -e MT_AI_AGENTS=true
+refused "H5: MT_HEALTH typo" "MT_HEALTH must be" -e MT_HEALTH=trade
+refused "H5: MT_LOG_DELETE_DAYS before compression" "MT_LOG_DELETE_DAYS must be more" \
+  -e MT_LOG_COMPRESS_DAYS=30 -e MT_LOG_DELETE_DAYS=7
+
+if [[ "$host_test" == yes ]]; then
+  echo "H6: host networking adds no listener to this machine"
+  # The proxy on 127.0.0.1:9 (discard) refuses, so the MetaTrader download fails at once instead
+  # of reaching the internet, and Wine's services start as in H3.
+  before="$(host_listeners)"
+  docker run -d --name "$run-host" --network host "${hardening[@]}" \
+    -e https_proxy=http://127.0.0.1:9 "$image" > /dev/null
+  check "H6: summary" yes \
+    "$(until_logged host 'Host networking: yes.' 60 && echo yes || echo no)"
+  check "H6: the log warns about host networking" yes \
+    "$(logged host 'host networking: nothing listens, but MetaTrader and EAs can reach' && echo yes || echo no)"
+  if until_logged host 'the MetaTrader download failed' 300; then
+    check "H6: Wine's services run" yes "$(wine_up host)"
+    check "H6: no new listener on this machine (TCP, UDP or abstract Unix sockets)" "" \
+      "$(comm -13 <(echo "$before") <(host_listeners) | tr '\n' ' ' | sed 's/ $//')"
+  else
+    fail "H6: no download attempt within 5 minutes"
+  fi
+  docker rm -f -v "$run-host" > /dev/null
+fi
+
+echo
+echo "$passes passed, $failures failed"
+((failures == 0))

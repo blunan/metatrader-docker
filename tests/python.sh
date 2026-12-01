@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verifies Python integration (MT_PYTHON=true) against a running container:
+# Verifies Python integration (MT_PYTHON=true) against a running container, desktop or headless:
 # asserts MetaTrader5 IPC connects and no unexpected network ports listen.
 #
 # Usage: tests/python.sh [container]
@@ -45,8 +45,17 @@ listeners() {
     grep -v '^0B00007F:' | sort -u | tr '\n' ' ' | sed 's/ $//'
 }
 
+# Only HTTPS on 3001 listens on the desktop image, and nothing on the headless one. Images from
+# before the headless one have no marker, and are desktop images.
+expected=00000000:0BB9
+allowed="only HTTPS on 3001"
+if [[ "$(docker exec "$name" cat /etc/mt/image 2> /dev/null || true)" == headless ]]; then
+  expected=
+  allowed="none on the headless image"
+fi
+
 echo "Container: $name"
-check "listening sockets before a script attaches (only HTTPS on 3001)" "00000000:0BB9" "$(listeners)"
+check "listening sockets before a script attaches ($allowed)" "$expected" "$(listeners)"
 
 # Attach MetaTrader5 Python client and verify connection.
 docker exec -u abc "$name" wine python -I -c '
@@ -68,7 +77,7 @@ result="$(grep '^initialize ' "$tmp/script.log" | tr -d '\r' || true)"
 printf '        %s\n' "${result:-the script printed nothing: $(tr -d '\r' < "$tmp/script.log" | tail -n 3)}"
 check "initialize() connects to MetaTrader (logged in to an account?)" "initialize True" \
   "$(cut -d' ' -f1-2 <<< "$result")"
-check "listening sockets while a script is attached (only HTTPS on 3001)" "00000000:0BB9" "$(listeners)"
+check "listening sockets while a script is attached ($allowed)" "$expected" "$(listeners)"
 wait "$script" || true
 script=
 

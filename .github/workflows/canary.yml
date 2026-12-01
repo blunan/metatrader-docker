@@ -1,6 +1,7 @@
 # Installs and starts MetaTrader in a fresh container every week, so a MetaQuotes, Microsoft
-# or Wine change that breaks first-time setup shows up before users hit it. Also runs on PRs
-# labeled manual-test (Wine, Windows Python, base image) and on changes to the canary itself.
+# or Wine change that breaks first-time setup shows up before users hit it, then runs the
+# headless image on the /config it made. Also runs on PRs labeled manual-test (Wine, Windows
+# Python, base image) and on changes to the canary itself.
 # Not a required check: an outage at MetaQuotes or Microsoft must never block a merge.
 name: canary
 
@@ -78,11 +79,23 @@ jobs:
           sbom: false
           cache-from: type=gha
 
-      - name: Install, start and restart MetaTrader
+      - name: Build headless
+        if: steps.needed.outputs.run == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: headless
+          load: true
+          tags: metatrader-docker:canary-headless
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=headless
+
+      - name: Install, start and restart MetaTrader, then the headless image on its /config
         if: steps.needed.outputs.run == 'true'
         env:
           CANARY_OUT: ${{ runner.temp }}/canary
-        run: tests/canary.sh metatrader-docker:canary
+        run: tests/canary.sh metatrader-docker:canary metatrader-docker:canary-headless
 
       - name: Keep the log and screenshot
         if: always() && steps.needed.outputs.run == 'true'

@@ -13,11 +13,16 @@ git clone https://github.com/blunan/metatrader-docker.git
 cd metatrader-docker
 docker build -t metatrader-docker:dev .
 tests/access.sh
+docker build --target headless -t metatrader-docker:dev-headless .
+tests/headless.sh
 ```
+
+The `Dockerfile` builds both images from one set of files: `root/` for both, `root-desktop/` or `root-headless/` on top, and `build/` for the Wine install and the build-time checks they share. The desktop image is the last stage, so `docker build .` builds it.
 
 - `docker build --build-arg STRIP_WINE_DEBUG=false`: Retains Wine debug symbols for crash backtraces (adds ~1 GB).
 - `docker build --build-arg WINE_VERSION=<version>`: Installs custom WineHQ staging release (e.g. `11.20~trixie-1`).
 - `tests/access.sh`: Validates access controls, refusals, origins, TLS certificates, ports, and Authenticode verification (including spoofed signer names and Docker seccomp checks), and the trading status in the health check and the journal's upkeep against made-up journals. Offline and leaves no artifacts. Add `--host` to test host networking (binds `127.0.0.1:3911`); on Docker Desktop, turn on **Settings** > **Resources** > **Network** > **Enable host networking** first.
+- `tests/headless.sh`: Checks the headless image: nothing listens (TCP, UDP or abstract Unix sockets, with Wine's services running), the refusals, the warnings for desktop settings, the startup summary and the health check. Offline and leaves no artifacts. Add `--host` to check that host networking adds no listener to the machine.
 - **Firewall egress:** If building behind a firewall restricting outbound egress, ensure endpoints listed under `Build` in [What the container connects to](verify.md#what-the-container-connects-to) are allowed.
 - `tests/compose.dev.yaml`: Runs a local development container on port 3201 alongside existing deployments:
 
@@ -29,7 +34,7 @@ tests/access.sh
     Prefix with `MT_PYTHON=true` to provision Python, or `MT_HEALTH=trading` to check the trading status.
 
 - `tests/python.sh`: Verifies Python IPC connection and port isolation against a running container logged into an account.
-- `tests/canary.sh`: Installs and starts MetaTrader in a fresh container, as a first-time user would: both installer signatures, the health check, 5 minutes without a restart, a screenshot, and a clean restart. Needs internet access and takes about 15 minutes; it can't log in, so it doesn't cover trading. Set `CANARY_OUT` to keep the log and screenshot.
+- `tests/canary.sh`: Installs and starts MetaTrader in a fresh container, as a first-time user would: both installer signatures, the health check, 5 minutes without a restart, a screenshot, and a clean restart. Needs internet access and takes about 15 minutes; it can't log in, so it doesn't cover trading. Set `CANARY_OUT` to keep the logs and screenshot. Give it the headless image as a second argument (`tests/canary.sh metatrader-docker:dev metatrader-docker:dev-headless`) to then run that on the same `/config`: no installation, the health check, 5 minutes without a restart, nothing listening, and a clean restart (about 8 minutes more).
 - `shellcheck`: Lints every shell script, as CI does, in a throwaway container:
 
     ```sh
@@ -44,14 +49,14 @@ tests/access.sh
 `.github/workflows/image.yml` runs automated verification on pull requests and `main` pushes:
 
 - `shellcheck` across all scripts.
-- Image build and `tests/access.sh --host` on pinned Docker Engine (`DOCKER_VERSION`).
-- Trivy vulnerability and secret scanning (fails on fixable HIGH/CRITICAL findings; exceptions documented in `.trivyignore.yaml`).
+- Builds of both images, then `tests/access.sh --host` and `tests/headless.sh --host`, on pinned Docker Engine (`DOCKER_VERSION`).
+- Trivy vulnerability and secret scanning of both images (fails on fixable HIGH/CRITICAL findings; exceptions documented in `.trivyignore.yaml`).
 
-On `main`, the workflow pushes the verified image to GHCR and Docker Hub in one push, so both get the same digest, signs it on each with Cosign, and tags it `latest`, a month tag, a build tag and `sha-<commit>` on each (see [Security and verification](verify.md)). The Docker Hub token is an environment secret of `docker-hub`, which only `main` can use. If its login fails, the build still goes to GHCR, and the job fails at the end so you renew the token.
+On `main`, the workflow pushes each verified image to GHCR and Docker Hub in one push, so both registries get the same digest, signs it on each with Cosign, and tags it `latest`, a month tag, a build tag and `sha-<commit>` on each, with `-headless` added for the headless image and `headless` in place of `latest` (see [Security and verification](verify.md)). The Docker Hub token is an environment secret of `docker-hub`, which only `main` can use. If its login fails, the build still goes to GHCR, and the job fails at the end so you renew the token.
 
 `.github/workflows/hub-readme.yml` publishes `README.md` as the Docker Hub overview whenever it changes on `main`, so the two never drift. It uses its own token, `DOCKERHUB_README_TOKEN` in the same environment, because Docker Hub only lets a token with the Read, Write, Delete scope change the overview, and the push token doesn't need that scope.
 
-`.github/workflows/canary.yml` runs `tests/canary.sh` every Monday at 10:00 Mexico City time (16:00 UTC), on pull requests labeled `manual-test`, and on changes to the canary. It isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge; its log and screenshot are kept as a run artifact for 30 days.
+`.github/workflows/canary.yml` runs `tests/canary.sh` on both images every Monday at 10:00 Mexico City time (16:00 UTC), on pull requests labeled `manual-test`, and on changes to the canary. It isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge; its logs and screenshot are kept as a run artifact for 30 days.
 
 Renovate batches dependency updates into scheduled pull requests (Actions/runners, Wine, Windows Python/packages, and minor/patch bumps). Base image, Wine and Python PRs carry the `manual-test` label, which runs the canary on them. The canary can't log in or install Python, so those PRs still get a check on the development container before merging. Dependencies (`MetaTrader5`, `numpy`) are pinned with SHA-256 hashes in `root/opt/mt/python-requirements.txt`.
 
@@ -59,7 +64,7 @@ Versions come from `.github/workflows/release.yml`, which runs [release-please](
 
 - `feat:` (new or changed behavior) proposes a minor version, and `fix:` (a fix, or an update to what's in the image) a patch. `feat!:` or a `BREAKING CHANGE:` footer proposes a major.
 - Other types (`docs:`, `ci:`, `chore:`, `refactor:`, `test:`, `build:`, `style:`) propose no release, even when the image is rebuilt.
-- Renovate titles updates found in `Dockerfile`, `build/`, `root/` and `root-desktop/` as `fix(deps):`, and workflow updates as `chore(deps):`.
+- Renovate titles updates found in `Dockerfile`, `build/` and the `root` folders as `fix(deps):`, and workflow updates as `chore(deps):`.
 
 release-please keeps a release pull request open with the next version and its `CHANGELOG.md` entry. Merging it tags `vX.Y.Z` and publishes the [GitHub release](https://github.com/blunan/metatrader-docker/releases). A release builds no new image: each image is published when its change merges.
 

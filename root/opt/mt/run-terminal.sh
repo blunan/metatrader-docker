@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# run-terminal.sh: Launches MetaTrader under openbox and the container watchdog.
+# run-terminal.sh: Launches MetaTrader, under openbox and the container watchdog on the desktop
+# image, and under s6 (svc-mt) on the headless one.
 #
 # On first run, provisions components sequentially and creates marker files in $WINEPREFIX:
 #   1. Wine prefix (.prefix-ready)
-#   2. Microsoft Edge WebView2 (.webview2-installed)
+#   2. Microsoft Edge WebView2 (.webview2-installed), desktop image only
 #   3. MetaTrader 5 (.mt5-installed)
 #   4. Windows Python & verified wheels (.python-installed, .python-packages; if MT_PYTHON=true)
 #
-# Retries failed steps every 60s, reporting progress via notice.py.
+# Retries failed steps every 60s, reporting progress via notice.py on the desktop.
+# The headless image skips WebView2: it only draws MetaTrader's HTML panes, which nobody sees
+# there. Its marker stays missing, so the desktop image installs it on the same /config.
 # On normal start: configures WebView2, agent servers, /mql5 symlinks, then launches terminal64.exe.
 set -euo pipefail
 
@@ -31,9 +34,15 @@ python_url="https://www.python.org/ftp/python/$python_version/python-$python_ver
 mt_process='^[A-Za-z]:\\.*\\terminal64\.exe( |$)'
 log_file=/config/log/mt/run-terminal.log
 retry_delay=60
-steps=3
+image="$(cat /etc/mt/image 2> /dev/null)" || image=desktop
+mt_step=3
+if [[ "$image" == headless ]]; then
+  mt_step=2
+fi
+python_step=$((mt_step + 1))
+steps=$mt_step
 if [[ "${MT_PYTHON:-}" == true ]]; then
-  steps=4
+  steps=$python_step
 fi
 
 # Append stdout/stderr to log_file; svc-mt-log streams it to docker logs.
@@ -62,8 +71,12 @@ notice_fd=
 tmp=
 # Python error message to display on desktop if post-install update fails.
 python_warning=
-# notice <field>...: updates desktop notice.py dialog (tab-separated).
+# notice <field>...: updates desktop notice.py dialog (tab-separated). The headless image has
+# no dialog.
 notice() {
+  if [[ "$image" != desktop ]]; then
+    return 0
+  fi
   if [[ -z "$notice_pid" ]]; then
     exec {notice_fd}> >(exec /usr/bin/python3 -I /opt/mt/notice.py > /dev/null)
     notice_pid=$!
@@ -135,10 +148,16 @@ webview2_version() {
 
 # versions: one line for bug reports. LiveUpdate changes MetaTrader's build between starts.
 versions() {
-  local mt wine_version line
+  local mt wine_version webview2 line
   mt="$(/usr/bin/python3 -I /opt/mt/file-version.py "$mt_dir/terminal64.exe" 2> /dev/null)" || mt=unknown
   wine_version="$(wine --version 2> /dev/null)" || wine_version=unknown
-  line="MetaTrader 5 build ${mt##*.}, Wine ${wine_version#wine-}, WebView2 $(webview2_version || echo unknown)"
+  if ! webview2="$(webview2_version)"; then
+    webview2=unknown
+    if [[ "$image" == headless ]]; then
+      webview2=none
+    fi
+  fi
+  line="MetaTrader 5 build ${mt##*.}, Wine ${wine_version#wine-}, WebView2 $webview2"
   if [[ "${MT_PYTHON:-}" == true ]]; then
     line+=", Python $(cat "$WINEPREFIX/.python-installed" 2> /dev/null || echo unknown)"
   fi
@@ -230,14 +249,14 @@ install_webview2() {
 
 install_mt() {
   local started=$SECONDS rc=0 setup="$tmp/mt5setup.exe" file
-  log "step 3 of $steps: MetaTrader"
-  notice install "Step 3 of $steps: downloading MetaTrader"
+  log "step $mt_step of $steps: MetaTrader"
+  notice install "Step $mt_step of $steps: downloading MetaTrader"
   download "$mt_url" "$setup" || fail "the MetaTrader download failed"
-  notice install "Step 3 of $steps: checking MetaQuotes' signature"
+  notice install "Step $mt_step of $steps: checking MetaQuotes' signature"
   /opt/mt/verify-signature.sh metaquotes "$setup" ||
     fail "the MetaTrader installer didn't pass its signature check, so it wasn't run"
   log "installing MetaTrader"
-  notice install "Step 3 of $steps: installing MetaTrader"
+  notice install "Step $mt_step of $steps: installing MetaTrader"
   timeout 900 wine "$setup" /auto || rc=$?
   # Installer may exit 1 on success; verify expected binaries exist.
   log "the MetaTrader installer exited with code $rc"
@@ -245,23 +264,23 @@ install_mt() {
     [[ -f "$mt_dir/$file" ]] || fail "the MetaTrader install is incomplete: $file is missing"
   done
   touch "$WINEPREFIX/.mt5-installed"
-  log "step 3 of $steps done in $((SECONDS - started)) s"
+  log "step $mt_step of $steps done in $((SECONDS - started)) s"
 }
 
 # install_python: downloads, verifies, and installs Windows Python and wheel requirements.
 install_python() {
   local started=$SECONDS setup="$tmp/python-$python_version-amd64.exe" installed versions
   if python_current; then
-    log "step 4 of $steps: the MetaTrader5 package (MT_PYTHON=true)"
+    log "step $python_step of $steps: the MetaTrader5 package (MT_PYTHON=true)"
   else
-    log "step 4 of $steps: Python $python_version and the MetaTrader5 package (MT_PYTHON=true)"
-    notice install "Step 4 of $steps: downloading Python $python_version"
+    log "step $python_step of $steps: Python $python_version and the MetaTrader5 package (MT_PYTHON=true)"
+    notice install "Step $python_step of $steps: downloading Python $python_version"
     download "$python_url" "$setup" || { python_failed "the Python download failed"; return 1; }
-    notice install "Step 4 of $steps: checking the Python Software Foundation's signature"
+    notice install "Step $python_step of $steps: checking the Python Software Foundation's signature"
     /opt/mt/verify-signature.sh python "$setup" ||
       { python_failed "the Python installer didn't pass its signature check, so it wasn't run"; return 1; }
     log "installing Python $python_version"
-    notice install "Step 4 of $steps: installing Python $python_version"
+    notice install "Step $python_step of $steps: installing Python $python_version"
     timeout 900 wine "$setup" /quiet InstallAllUsers=1 PrependPath=1 \
       Include_launcher=0 Include_test=0 Include_doc=0 Include_tcltk=0 ||
       { python_failed "the Python installer failed"; return 1; }
@@ -275,7 +294,7 @@ install_python() {
     printf '%s\n' "$python_version" > "$WINEPREFIX/.python-installed"
   fi
   log "installing the MetaTrader5 package"
-  notice install "Step 4 of $steps: installing the MetaTrader5 package"
+  notice install "Step $python_step of $steps: installing the MetaTrader5 package"
   # Install wheel requirements by hash. Z: maps to container root /.
   timeout 900 wine "$python_dir/python.exe" -I -m pip install --no-cache-dir \
     --disable-pip-version-check --no-warn-script-location --require-hashes --only-binary=:all: \
@@ -285,7 +304,7 @@ install_python() {
     'import platform, MetaTrader5, numpy; print(f"Python {platform.python_version()}, MetaTrader5 {MetaTrader5.__version__}, numpy {numpy.__version__}")' \
     | tr -d '\r')" || { python_failed "the MetaTrader5 package couldn't be imported"; return 1; }
   sha256sum < "$python_requirements" | cut -d' ' -f1 > "$WINEPREFIX/.python-packages"
-  log "step 4 of $steps done in $((SECONDS - started)) s: $versions"
+  log "step $python_step of $steps done in $((SECONDS - started)) s: $versions"
 }
 
 # Configure loopback MCP agent servers (ports 22345/22346) in Config/assistant.ini (UTF-16LE).
@@ -357,8 +376,13 @@ link_mounts() {
   fi
 }
 
-if [[ ! -f "$WINEPREFIX/.prefix-ready" || ! -f "$WINEPREFIX/.webview2-installed" ||
-  ! -f "$WINEPREFIX/.mt5-installed" ]] || ! python_ready; then
+# webview2_ready: the desktop image needs WebView2; the headless image doesn't install it.
+webview2_ready() {
+  [[ "$image" != desktop || -f "$WINEPREFIX/.webview2-installed" ]]
+}
+
+if [[ ! -f "$WINEPREFIX/.prefix-ready" || ! -f "$WINEPREFIX/.mt5-installed" ]] ||
+  ! webview2_ready || ! python_ready; then
   started=$SECONDS
   tmp="$(mktemp -d)"
   # Silence noisy Wine setup output unless user set custom WINEDEBUG.
@@ -367,7 +391,7 @@ if [[ ! -f "$WINEPREFIX/.prefix-ready" || ! -f "$WINEPREFIX/.webview2-installed"
     export WINEDEBUG=-all
   fi
   [[ -f "$WINEPREFIX/.prefix-ready" ]] || prepare_prefix
-  [[ -f "$WINEPREFIX/.webview2-installed" ]] || install_webview2
+  webview2_ready || install_webview2
   [[ -f "$WINEPREFIX/.mt5-installed" ]] || install_mt
   python_ready || install_python || true
   export WINEDEBUG="$wine_debug"
@@ -380,7 +404,9 @@ edge_as_win11 || log "WARNING: Edge's Windows version couldn't be set, so the HT
 set_ai_agents || fail "MetaTrader's AI-agent servers couldn't be set in Config/assistant.ini"
 link_mounts
 # Keep notice dialog visible until terminal64 appears (or keep error warning open).
-if [[ -n "$python_warning" ]]; then
+if [[ "$image" != desktop ]]; then
+  :
+elif [[ -n "$python_warning" ]]; then
   notice warning "$python_warning"
   exec {notice_fd}>&-
   notice_pid=
