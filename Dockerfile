@@ -79,41 +79,11 @@ ENV TITLE=MetaTrader \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
 # Install WineHQ staging (verified by GPG fingerprint).
-RUN <<'EOF'
+RUN --mount=type=bind,source=build/install-wine.sh,target=/tmp/install-wine.sh <<'EOF'
 #!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-
-curl -fsSL -o /tmp/winehq.key https://dl.winehq.org/wine-builds/winehq.key
-fpr="$(gpg --show-keys --with-colons /tmp/winehq.key | awk -F: '$1 == "fpr" { print $10; exit }')"
-test "$fpr" = D43F640145369C51D786DDEA76F1A20FF987672F
-mkdir -p /etc/apt/keyrings
-gpg --dearmor -o /etc/apt/keyrings/winehq-archive.gpg /tmp/winehq.key
-rm /tmp/winehq.key
-echo "deb [arch=amd64,i386 signed-by=/etc/apt/keyrings/winehq-archive.gpg] https://dl.winehq.org/wine-builds/debian trixie main" \
-  > /etc/apt/sources.list.d/winehq.list
-dpkg --add-architecture i386
-apt-get update
-apt-get install -y --no-install-recommends \
-  winehq-staging="$WINE_VERSION" wine-staging="$WINE_VERSION" \
-  wine-staging-amd64="$WINE_VERSION" wine-staging-i386:i386="$WINE_VERSION"
-apt-mark hold winehq-staging wine-staging wine-staging-amd64 wine-staging-i386
-
-if [ "$STRIP_WINE_DEBUG" = true ]; then
-  lib=/opt/wine-staging/lib/wine
-  before="$(du -sm "$lib" | cut -f1)"
-  count=0
-  while IFS= read -r -d '' f; do
-    objdump -f "$f" > /dev/null 2>&1 || continue
-    strip --strip-debug "$f"
-    count=$((count + 1))
-  done < <(find "$lib/x86_64-windows" "$lib/i386-windows" -type f -print0)
-  # Verify stripped DLLs retain the Wine builtin mark.
-  for f in "$lib/x86_64-windows/ntdll.dll" "$lib/i386-windows/ntdll.dll"; do
-    test "$(head -c 80 "$f" | tail -c 16)" = "Wine builtin DLL"
-  done
-  echo "Stripped debug information from $count Wine DLLs: $before MB -> $(du -sm "$lib" | cut -f1) MB"
-fi
+/tmp/install-wine.sh
 
 # Remove unused Docker packages to eliminate base image CVEs.
 apt-get purge -y --auto-remove \
@@ -166,44 +136,9 @@ test "$(grep -c -F 'mkdir -p ${FILE_MANAGER_PATH}' "$run")" -eq 0
 EOF
 
 COPY root/ /
+COPY root-desktop/ /
 COPY --from=osslsigncode /usr/local/bin/osslsigncode /usr/local/bin/osslsigncode
-
-# Validate GTK 3 availability, that osslsigncode finds its libraries, and the syntax of
-# notice.py, file-version.py, status.py and journal-upkeep.py.
-RUN osslsigncode --version && \
-    /usr/bin/python3 -I -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' && \
-    for f in /opt/mt/notice.py /opt/mt/file-version.py /opt/mt/status.py /opt/mt/journal-upkeep.py; do \
-      /usr/bin/python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" || exit 1; \
-    done
-
-# Verify pinned root CAs:
-# - WebView2: Microsoft Root CA 2011 (signing) & 2010 (timestamps)
-# - Python: Microsoft Identity Verification Root CA 2020
-RUN <<'EOF'
-#!/bin/bash
-set -euo pipefail
-# pinned <file> <SHA-256>...: asserts pem file contains exact certificate fingerprints.
-pinned() {
-  local pem="$1" tmp actual
-  shift
-  if grep -v -E '^(-----(BEGIN|END) CERTIFICATE-----|[A-Za-z0-9+/=]+)$' "$pem"; then
-    echo "$pem holds more than certificates" >&2
-    exit 1
-  fi
-  # Verify openssl can inspect each certificate block individually.
-  test "$(grep -c -- '-----BEGIN CERTIFICATE-----' "$pem")" -eq $#
-  tmp="$(mktemp -d)"
-  awk -v d="$tmp" '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > (d "/" n ".pem") }' "$pem"
-  actual="$(for f in "$tmp"/*.pem; do openssl x509 -in "$f" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d :; done | sort)"
-  rm -rf "$tmp"
-  test "$actual" = "$(printf '%s\n' "$@" | sort)"
-}
-pinned /opt/mt/certs/microsoft-roots.pem \
-  847DF6A78497943F27FC72EB93F9A637320A02B561D0A91B09E87A7807ED7C61 \
-  DF545BF919A2439C36983B54CDFC903DFA4F37D3996D8D84B4C31EEC6F3C163E
-pinned /opt/mt/certs/microsoft-identity-root.pem \
-  5367F20C7ADE0E2BCA790915056D086B720C33C1FA2A2661ACF787E3292E1270
-EOF
+RUN --mount=type=bind,source=build/check-image.sh,target=/tmp/check-image.sh /tmp/check-image.sh
 
 # Metadata labels (placed last to preserve layer cache).
 ARG IMAGE_VERSION=dev

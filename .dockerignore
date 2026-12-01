@@ -1,4 +1,6 @@
-# Only root/ goes into the build context. Everything else stays out, above all
-# the local ignore/ folder, which holds trial data with saved logins.
+# Only the image's files and build scripts go into the build context. Everything else stays
+# out, above all dev/, data/ and secrets/, which hold MetaTrader data with saved logins.
 *
 !root/
+!root-desktop/
+!build/

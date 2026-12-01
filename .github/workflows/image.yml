@@ -6,7 +6,10 @@ on:
     branches: [main]
     paths:
       - Dockerfile
+      - .dockerignore
+      - build/**
       - root/**
+      - root-desktop/**
       - tests/**
       - .trivyignore.yaml
       - .github/workflows/image.yml
@@ -59,7 +62,7 @@ jobs:
           fi
           changed="$(git diff --name-only "$BASE...HEAD")"
           printf '%s\n' "$changed"
-          if grep -q -E '^(Dockerfile|root/|tests/|\.trivyignore\.yaml|\.github/workflows/image\.yml)' <<< "$changed"; then
+          if grep -q -E '^(Dockerfile|\.dockerignore|build/|root/|root-desktop/|tests/|\.trivyignore\.yaml|\.github/workflows/image\.yml)' <<< "$changed"; then
             echo "image=true" >> "$GITHUB_OUTPUT"
           else
             echo "image=false" >> "$GITHUB_OUTPUT"

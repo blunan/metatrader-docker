@@ -19,12 +19,18 @@
 ## Repository map
 
 - `Dockerfile`: the production image.
+- `build/`: scripts the `Dockerfile` runs through bind mounts, never copied into the image.
+  - `install-wine.sh`: the pinned WineHQ Staging release, its signing-key check and the debug-symbol strip.
+  - `check-image.sh`: build-time checks, including the pinned root CAs.
 - `compose.yaml`: the canonical deployment configuration.
 - `root/`: files copied into the image.
-  - `defaults/`: desktop autostart, menu, and the nginx site template.
-  - `etc/s6-overlay/s6-rc.d/`: s6-overlay init and service units (such as `init-mt-access`, `init-mt-cert`, `init-nginx`, `svc-mt-log`, `svc-mt-journal`, `mt-stop`).
-  - `opt/mt/`: runtime scripts (`run-terminal.sh`, `stop-terminal.sh`, `healthcheck.sh`, `verify-signature.sh`, `notice.py`, `status.py`, `journal-upkeep.py`), certificates (`certs/`), and Windows Python requirements (`python-requirements.txt`).
+  - `etc/s6-overlay/s6-rc.d/`: s6-overlay init and service units (such as `init-mt-access`, `svc-mt-log`, `svc-mt-journal`, `mt-stop`).
+  - `opt/mt/`: runtime scripts (`run-terminal.sh`, `stop-terminal.sh`, `healthcheck.sh`, `verify-signature.sh`, `status.py`, `journal-upkeep.py`), certificates (`certs/`), and Windows Python requirements (`python-requirements.txt`).
   - `usr/local/bin/mt`: `mt status`, the trading status that `status.py` reads from MetaTrader's journal (also behind `MT_HEALTH`).
+- `root-desktop/`: files for the Selkies desktop, copied over `root/`.
+  - `defaults/`: desktop autostart, menu, and the nginx site template.
+  - `etc/s6-overlay/s6-rc.d/`: `init-mt-cert`, and the desktop's dependencies for `init-mt-access`, `init-nginx` and `mt-stop`.
+  - `opt/mt/notice.py`: the install-progress window.
 - `tests/`
   - `access.sh`: access and security integration tests, the trading status (T22) and the journal's upkeep (T23).
   - `python.sh`: Python integration tests.
@@ -107,7 +113,7 @@ python3 -m venv .venv
 
 Testing is mandatory for behavior-changing modifications. Run what the change touches:
 
-- **Image components** (`Dockerfile`, `root/`): build the image and run `tests/access.sh`.
+- **Image components** (`Dockerfile`, `build/`, `root/`, `root-desktop/`): build the image and run `tests/access.sh`.
 - **Shell scripts:** run ShellCheck on all tracked shell scripts.
 - **Security behavior:** add or update regression tests (see [Security regression tests](#security-regression-tests)).
 - **Python integration:** run `tests/python.sh`.
@@ -181,7 +187,7 @@ Any change affecting authentication, TLS, origins, networking, permissions, inst
 The root `Dockerfile` defines the production image. When modifying it:
 
 - Preserve the pinned base-image digest and Debian 13 compatibility.
-- Keep the WineHQ Staging version controlled, and preserve WineHQ signing-key fingerprint verification.
+- Keep the WineHQ Staging version controlled, and preserve WineHQ signing-key fingerprint verification (in `build/install-wine.sh`).
 - Build osslsigncode from its GPG-signed source in the `osslsigncode` stage, checked against the pinned release-key fingerprint: Debian trixie's package has memory-safety bugs in the code that reads installers.
 - Use explicit build arguments for configurable versions.
 - Avoid unnecessary build dependencies; use `--no-install-recommends` for Debian packages, and clean package caches and temporary installation files.
@@ -209,7 +215,7 @@ Never delete, overwrite, or recreate persistent state without explicit migration
 
 ## Runtime development
 
-Runtime components live under `root/opt/mt/` and the related s6-overlay service directories. Before changing runtime behavior:
+Runtime components live under `root/opt/mt/` (`root-desktop/opt/mt/` for the desktop's notice window) and the related s6-overlay service directories. Before changing runtime behavior:
 
 1. Identify the relevant service and execution order.
 2. Understand its user and permission context.
@@ -434,7 +440,7 @@ Follow these rules on every edit under `docs/`, including files embedded with `-
 - `feat!:` / `fix!:`, or a `BREAKING CHANGE:` footer: major version.
 - `docs:`, `ci:`, `chore:`, `refactor:`, `test:`, `build:`, `style:`: no version. Use these when the image's contents and behavior stay the same, even if it gets rebuilt.
 
-Renovate titles updates found in `Dockerfile` and `root/` as `fix(deps):`, and all other updates as `chore(deps):` (see `renovate.json`).
+Renovate titles updates found in `Dockerfile`, `build/`, `root/` and `root-desktop/` as `fix(deps):`, and all other updates as `chore(deps):` (see `renovate.json`).
 
 The `release` workflow (`.github/workflows/release.yml`) runs release-please on every push to `main`. It keeps a release PR open (`chore(main): release X.Y.Z`) with the next version and its `CHANGELOG.md` entry; merging that PR, by hand when the version should go out, tags `vX.Y.Z` and publishes the GitHub release. A release builds no new image. The workflow uses a GitHub App token (`RELEASE_APP_CLIENT_ID` variable, `RELEASE_APP_PRIVATE_KEY` secret), not `GITHUB_TOKEN`, because a PR opened with `GITHUB_TOKEN` runs no workflows and the required checks would never report.
 
