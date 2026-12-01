@@ -53,7 +53,7 @@ Build the image:
 docker build -t metatrader-docker:dev .
 ```
 
-Access and security tests run container instances on an isolated internal network without internet access, and validate authentication, TLS, origin restrictions, security headers, network exposure, configuration refusals, and installer signature verification. `--host` adds the host-networking tests:
+Access and security tests run container instances on an isolated internal network without internet access, and validate authentication, TLS, origin restrictions, security headers, network exposure, configuration refusals, and installer signature verification. `--host` adds the host-networking tests (on Docker Desktop, turn on host networking first):
 
 ```sh
 tests/access.sh
