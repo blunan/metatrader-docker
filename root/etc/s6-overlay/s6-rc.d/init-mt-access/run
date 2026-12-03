@@ -325,9 +325,15 @@ if [[ "$image" == desktop ]]; then
   if selkies_true "${SELKIES_COMMAND_ENABLED:-}"; then
     warn "SELKIES_COMMAND_ENABLED=true: the web page can run commands on the desktop, as a terminal would."
   fi
+  if selkies_true "${SELKIES_MICROPHONE_ENABLED:-}"; then
+    warn "SELKIES_MICROPHONE_ENABLED=true: the web page can send your microphone to the desktop."
+  fi
+  if selkies_true "${SELKIES_WEBCAM_ENABLED:-}"; then
+    warn "SELKIES_WEBCAM_ENABLED=true: the web page can send your webcam to the desktop."
+  fi
 fi
 if [[ -n "${DOCKER_MODS:-}" ]]; then
-  warn "DOCKER_MODS is set: linuxserver's mods run as root at every start, and aren't tested with this image."
+  warn "DOCKER_MODS is set: linuxserver's mods already ran as root at this start (they run before this check), and aren't tested with this image."
 fi
 if [[ "$(awk '/^NoNewPrivs:/ { print $2 }' /proc/self/status)" != 1 ]]; then
   if [[ "$image" == desktop ]]; then

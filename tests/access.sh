@@ -153,15 +153,14 @@ refusals_checked() {
   refusals=()
 }
 
-# refused_in <description> <reason> [--password <file> | --no-password] [-e VAR=value...]: runs
-# init-mt-access in the long-lived $run-exec container with that environment and expects it to
-# exit 1 with <reason> in its REFUSED line. It stands in for a boot: init-mt-access only reads
-# its environment here. Linuxserver's FILE__ step is what puts the password file's content in
-# the environment folder, so that's done by hand first (--no-password: it found no file).
-# FILE__PASSWORD defaults to the secret's path (only its being set is read); a later -e overrides it.
-refused_in() {
-  local description="$1" text="$2" pw_file="$tmp/password" write_pw=yes out rc=0 reason
-  shift 2
+# access_in [--password <file> | --no-password] [-e VAR=value...]: runs init-mt-access in the
+# long-lived $run-exec container with that environment, setting access_out and access_rc. It
+# stands in for a boot: init-mt-access only reads its environment here. Linuxserver's FILE__
+# step is what puts the password file's content in the environment folder, so that's done by
+# hand first (--no-password: it found no file). FILE__PASSWORD defaults to the secret's path
+# (only its being set is read); a later -e overrides it.
+access_in() {
+  local pw_file="$tmp/password" write_pw=yes
   case "${1:-}" in
     --password)
       pw_file="$2"
@@ -172,17 +171,46 @@ refused_in() {
       shift
       ;;
   esac
-  out="$(docker exec -i -e FILE__PASSWORD=/run/secrets/password "$@" "$run-exec" sh -c '
+  access_rc=0
+  access_out="$(docker exec -i -e FILE__PASSWORD=/run/secrets/password "$@" "$run-exec" sh -c '
     env_dir=/run/s6/container_environment
     rm -rf "$env_dir"
     mkdir -p "$env_dir"
     if [ "$1" = yes ]; then cat > "$env_dir/PASSWORD"; fi
-    exec bash /etc/s6-overlay/s6-rc.d/init-mt-access/run' _ "$write_pw" < "$pw_file" 2>&1)" || rc=$?
-  reason="$(grep -F '[mt-access] REFUSED:' <<< "$out" || true)"
-  if [[ "$rc" == 1 ]] && grep -qF -- "$text" <<< "$reason"; then
+    exec bash /etc/s6-overlay/s6-rc.d/init-mt-access/run' _ "$write_pw" < "$pw_file" 2>&1)" || access_rc=$?
+}
+
+# refused_in <description> <reason> [access_in options]: expects exit 1 with <reason> in the
+# REFUSED line.
+refused_in() {
+  local description="$1" text="$2" reason
+  shift 2
+  access_in "$@"
+  reason="$(grep -F '[mt-access] REFUSED:' <<< "$access_out" || true)"
+  if [[ "$access_rc" == 1 ]] && grep -qF -- "$text" <<< "$reason"; then
     pass "$description"
   else
-    fail "$description: exit $rc, reason '${reason:-none}'"
+    fail "$description: exit $access_rc, reason '${reason:-none}'"
+  fi
+}
+
+# warned_in <description> <text> [access_in options]: expects the settings to be accepted (exit 0)
+# and a WARNING line with <text>. With a leading "!" on <text>, expects no such line.
+warned_in() {
+  local description="$1" text="$2" warnings want=yes found=no
+  shift 2
+  if [[ "$text" == '!'* ]]; then
+    text="${text#!}" want=no
+  fi
+  access_in "$@"
+  warnings="$(grep -F '[mt-access] WARNING:' <<< "$access_out" || true)"
+  if grep -qF -- "$text" <<< "$warnings"; then
+    found=yes
+  fi
+  if [[ "$access_rc" == 0 && "$found" == "$want" ]]; then
+    pass "$description"
+  else
+    fail "$description: exit $access_rc, warnings '${warnings:-none}'$([[ "$access_rc" == 0 ]] || printf ', output: %s' "$access_out")"
   fi
 }
 
@@ -419,6 +447,15 @@ refused_in "T23: MT_LOG_DELETE_DAYS=4000" "MT_LOG_DELETE_DAYS must be a whole nu
 refused_in "T23: deletion no later than compression" "MT_LOG_DELETE_DAYS must be more than MT_LOG_COMPRESS_DAYS" \
   -e MT_LOG_COMPRESS_DAYS=30 -e MT_LOG_DELETE_DAYS=30
 refusals_checked
+# The warnings: what the container accepts but names. Runs end to end, so they come after the refusals.
+warned_in "S3: no warning for the default desktop settings" '!SELKIES_'
+warned_in "S3: HARDEN_DESKTOP=false" "HARDEN_DESKTOP is off" -e HARDEN_DESKTOP=false
+warned_in "S3: SELKIES_COMMAND_ENABLED=true" "SELKIES_COMMAND_ENABLED=true" -e SELKIES_COMMAND_ENABLED=true
+warned_in "S3: SELKIES_MICROPHONE_ENABLED=true" "SELKIES_MICROPHONE_ENABLED=true" -e SELKIES_MICROPHONE_ENABLED=true
+warned_in "S3: SELKIES_WEBCAM_ENABLED=true|locked" "SELKIES_WEBCAM_ENABLED=true" -e 'SELKIES_WEBCAM_ENABLED=true|locked'
+warned_in "S3: the image's own microphone and webcam settings (false|locked) aren't warned about" '!SELKIES_MICROPHONE' \
+  -e 'SELKIES_MICROPHONE_ENABLED=false|locked' -e 'SELKIES_WEBCAM_ENABLED=false|locked'
+warned_in "S3: DOCKER_MODS says the mods already ran" "mods already ran as root at this start" -e DOCKER_MODS=example/mod
 docker rm -f -v "$run-exec" > /dev/null
 
 echo "The installers' signature check"
@@ -495,7 +532,7 @@ if ready main; then
   else
     pass "T13: no sudo for the desktop user"
   fi
-  check "T13: runnable terminals" "" "$(docker exec -u abc "$run-main" sh -c '
+  check "T13: runnable terminals" "" "$(docker exec "$run-main" sh -c '
     for n in xterm st stterm uxterm lxterminal gnome-terminal konsole xfce4-terminal terminator foot weston-terminal; do
       p=$(command -v "$n" 2> /dev/null) && [ -x "$p" ] && echo "$n"
     done; true')"
@@ -519,6 +556,9 @@ if ready main; then
     "$(docker exec "$run-main" stat -c '%u:%g' /config)"
   check "T14: password file owner and mode" "640 root:www-data" "$(docker exec "$run-main" stat -c '%a %U:%G' /etc/nginx/.htpasswd)"
   check "T14: password hash type" "$user:\$6\$" "$(docker exec "$run-main" cut -c1-$((${#user} + 4)) /etc/nginx/.htpasswd)"
+  check "S3: sharing, collaboration and printing are off, and locked so a browser can't turn them on" \
+    "SELKIES_ENABLE_COLLAB=false|locked SELKIES_ENABLE_SHARING=false|locked SELKIES_PRINTING_ENABLED=false|locked" \
+    "$(selkies_env main '^SELKIES_(ENABLE_(SHARING|COLLAB)|PRINTING_ENABLED)=')"
   selkies_pid="$(docker exec "$run-main" pgrep -o -f 'selkies --addr')"
   check "T14: Selkies' environment has no PASSWORD" 0 \
     "$(docker exec -u abc "$run-main" sh -c "tr '\0' '\n' < /proc/$selkies_pid/environ | grep -c '^PASSWORD=' || true")"
@@ -579,6 +619,8 @@ if ready main; then
     logged main "MetaTrader's journal: kept, every day of it, as MetaTrader leaves it."
   check "T23: MT_LOG_* unset: the upkeep service only sleeps" "sleep infinity" \
     "$(docker exec "$run-main" sh -c 'tr "\\0" " " < /proc/$(s6-svstat -p /run/service/svc-mt-journal)/cmdline' | sed 's/ $//')"
+  check "P1: svc-edge-oom runs on the desktop" up \
+    "$(docker exec "$run-main" s6-svstat /run/service/svc-edge-oom | cut -d' ' -f1)"
   check "the first install is marked as under way" yes \
     "$(docker exec "$run-main" sh -c '[ -f /config/.wine/.installing ] && echo yes || echo no')"
   if (( failures > failures_before )); then
@@ -596,7 +638,7 @@ if ready main; then
   check "T21: the window is centred again" "1 framed small centred" "$(notice_window main)"
   # Verify Python warning window keeps ABOVE hint, while standard retry notices do not.
   docker exec -d -u abc "$run-main" sh -c \
-    'printf "warning\tThe Python download failed.\n" | timeout 30 /usr/bin/python3 -I /opt/mt/notice.py'
+    'printf "warning\tThe Python download failed.\n" | timeout 30 /usr/bin/python3 -I /opt/mt/notice.py; echo $? > /tmp/notice-exit'
   above=0
   for _ in $(seq 1 10); do
     above="$(docker exec "$run-main" sh -c '
@@ -606,6 +648,22 @@ if ready main; then
     sleep 1
   done
   check "MT_PYTHON: Python's warning window stays above the others, and only it" 1 "$above"
+  # P2: that window's input has ended, so closing it (alt+F4 on the focused window) ends the
+  # process: exit 0 instead of timeout's 124. Before the end of input it only hides.
+  docker exec "$run-main" sh -c '
+    for id in $(xdotool search --onlyvisible --classname "^mt-notice\$"); do
+      xprop -id "$id" _NET_WM_STATE | grep -q _NET_WM_STATE_ABOVE || continue
+      xdotool windowactivate "$id"
+      sleep 1
+      xdotool key alt+F4
+    done' > /dev/null 2>&1 || true
+  notice_exit=none
+  for _ in $(seq 1 10); do
+    notice_exit="$(docker exec "$run-main" cat /tmp/notice-exit 2> /dev/null || echo none)"
+    [[ "$notice_exit" != none ]] && break
+    sleep 1
+  done
+  check "P2: closing the notice window after its input ended quits it" 0 "$notice_exit"
   # T24: the desktop user runs the EAs and owns /config. Root scripts and services mustn't follow
   # a link it plants there, or an EA could take root's files (here /opt/mt's) as its own.
   check "T24: init-selkies-config leaves the files links to were pointing at with root" \
@@ -628,7 +686,7 @@ if ready main; then
   # Links in the home folder, where the services chown: the desktop environment's own
   # .Xresources (svc-de) and .xsettingsd (svc-xsettingsd) are rewritten at each start.
   docker exec "$run-main" sh -c 'echo "Xft/DPI 98304" > /run/mt/xsettings-probe'
-  docker exec -u abc "$run-main" sh -c '
+  docker exec "$run-main" sh -c '
     ln -sfn /opt/mt/healthcheck.sh /config/.Xresources
     ln -sfn /run/mt/xsettings-probe /config/.xsettingsd'
   old_pid="$(docker exec "$run-main" pgrep -ox xsettingsd || true)"
@@ -645,7 +703,7 @@ if ready main; then
   docker exec "$run-main" rm -f /run/mt/xsettings-probe
   # stop-terminal.sh runs as root at shutdown. The log is a link to a file the desktop user owns
   # but can't write (0444): its touch check passes, and only root's rights could write it.
-  docker exec -u abc "$run-main" sh -c '
+  docker exec "$run-main" sh -c '
     mv /config/log/mt/run-terminal.log /config/log/mt/run-terminal.log.keep
     : > /config/stop-target && chmod 0444 /config/stop-target
     ln -s /config/stop-target /config/log/mt/run-terminal.log'
@@ -655,7 +713,7 @@ if ready main; then
   check "T24: stop-terminal.sh doesn't write through the log's link as root" 0 \
     "$(docker exec "$run-main" stat -c %s /config/stop-target)"
   check_true "T24: ...and logs to stdout instead" grep -q '\[mt-stop\] asking MetaTrader (pid [0-9]*) to close$' <<< "$out"
-  docker exec -u abc "$run-main" sh -c '
+  docker exec "$run-main" sh -c '
     rm -f /config/log/mt/run-terminal.log /config/stop-target
     mv /config/log/mt/run-terminal.log.keep /config/log/mt/run-terminal.log'
   out="$(docker exec "$run-main" /opt/mt/stop-terminal.sh 2>&1 || true)"

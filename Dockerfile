@@ -109,7 +109,8 @@ ARG STRIP_WINE_DEBUG
 ARG WINE_VERSION
 
 # Runtime defaults: locked-down Selkies streaming over Unix socket to nginx,
-# audio enabled without mic/webcam, and default trader user (1000:1000).
+# audio enabled without mic/webcam, sharing, collaboration and printing locked off
+# (an unlocked boolean can be overridden by any client), and default trader user (1000:1000).
 ENV TITLE=MetaTrader \
     CUSTOM_USER=trader \
     PUID=1000 \
@@ -125,9 +126,9 @@ ENV TITLE=MetaTrader \
     SELKIES_COMMAND_ENABLED=false \
     SELKIES_UNIX_SOCKET=/run/selkies/selkies.sock \
     SELKIES_ENABLE_DUAL_MODE=false \
-    SELKIES_ENABLE_SHARING=false \
-    SELKIES_ENABLE_COLLAB=false \
-    SELKIES_PRINTING_ENABLED=false \
+    SELKIES_ENABLE_SHARING='false|locked' \
+    SELKIES_ENABLE_COLLAB='false|locked' \
+    SELKIES_PRINTING_ENABLED='false|locked' \
     SELKIES_CLIPBOARD_ENABLED=true \
     SELKIES_FILE_TRANSFERS=none \
     SELKIES_UI_SIDEBAR_SHOW_FILES=auto \

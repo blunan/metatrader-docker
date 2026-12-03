@@ -91,7 +91,7 @@ Troubleshooting environment variables:
 
 ## Other settings
 
-Unfiltered environment variables (e.g. `SELKIES_ENCODER`, `LC_ALL`) pass through directly to Selkies and the base image. Overriding security variables (e.g. `SELKIES_MICROPHONE_ENABLED=true`) re-enables disabled features.
+Unfiltered environment variables (e.g. `SELKIES_ENCODER`, `LC_ALL`) pass through directly to Selkies and the base image. Overriding security variables (e.g. `SELKIES_MICROPHONE_ENABLED=true`) re-enables disabled features. The image sets `SELKIES_MICROPHONE_ENABLED`, `SELKIES_WEBCAM_ENABLED`, `SELKIES_ENABLE_SHARING`, `SELKIES_ENABLE_COLLAB` and `SELKIES_PRINTING_ENABLED` to `false|locked`: the lock stops a browser from turning them back on for itself. Only your own setting can.
 
 The following base settings have no effect due to customized web server routing: `CUSTOM_PORT`, `CUSTOM_WS_PORT`, `DISABLE_IPV6`.
 
@@ -125,7 +125,8 @@ Logged as `[mt-access] WARNING:` during startup:
 - `CUSTOM_PORT` configured (plain HTTP is disabled).
 - `HARDEN_DESKTOP=false` (restores terminal and sudo).
 - `SELKIES_COMMAND_ENABLED=true` (allows web clients to run desktop commands).
-- `DOCKER_MODS` enabled (runs unverified root modifications at boot).
+- `SELKIES_MICROPHONE_ENABLED` or `SELKIES_WEBCAM_ENABLED` true (allows web clients to send a microphone or webcam to the desktop).
+- `DOCKER_MODS` enabled (linuxserver's mods run unverified, as root, before this check: they already ran at that start).
 - `no-new-privileges` disabled.
 - `/config` world-readable on host.
 - Host networking enabled, or `MT_AI_AGENTS=true` combined with host networking.

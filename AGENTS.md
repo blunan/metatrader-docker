@@ -30,7 +30,7 @@
 - `root-desktop/`: files for the Selkies desktop, copied over `root/`.
   - `defaults/`: desktop autostart, menu, and the nginx site template.
   - `etc/mt/image`: `desktop`, which the shared scripts read to tell the images apart.
-  - `etc/s6-overlay/s6-rc.d/`: `init-mt-cert`, and the desktop's dependencies for `init-mt-access`, `init-nginx` and `mt-stop`.
+  - `etc/s6-overlay/s6-rc.d/`: `init-mt-cert`, `svc-edge-oom` (WebView2 exists only here), and the desktop's dependencies for `init-mt-access`, `init-nginx` and `mt-stop`.
   - `opt/mt/notice.py`: the install-progress window.
 - `root-headless/`: files for the headless image, copied over `root/`.
   - `etc/mt/image`: `headless`.
@@ -182,8 +182,7 @@ Preserve the existing security posture:
 - `no-new-privileges:true`.
 - Drop all Linux capabilities by default; add only explicitly required capabilities.
 - Never use privileged containers, mount the Docker socket, or add `SYS_ADMIN`.
-- Do not restore terminal or sudo access.
-- Keep Selkies command execution disabled.
+- Keep terminal, sudo and Selkies command execution off by default. Turning them back on (`HARDEN_DESKTOP=false`, `SELKIES_COMMAND_ENABLED=true`) is the user's opt-out: the container warns, never refuses.
 - Do not enable microphone, webcam, or unnecessary desktop functionality.
 - Never add `init: true` to Compose: the image relies on s6-overlay as PID 1.
 

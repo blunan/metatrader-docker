@@ -169,6 +169,16 @@ check "H1: health check summary" yes \
 check "H1: no nginx, Selkies or PulseAudio in the image" "" \
   "$(docker exec "$run-main" sh -c 'command -v nginx selkies pulseaudio' || true)"
 
+# The name is split in the script so that pgrep -f doesn't match the shell running it.
+check "P1: no svc-edge-oom service or process (WebView2 is never installed here)" none \
+  "$(docker exec "$run-main" sh -c '
+    name=svc-edge-; name="${name}oom"
+    if [ -e "/etc/s6-overlay/s6-rc.d/$name" ] || [ -e "/run/service/$name" ] || pgrep -f "$name" > /dev/null; then
+      echo found
+    else
+      echo none
+    fi')"
+
 echo "H2: settings for the desktop"
 check "H2: password warning" yes \
   "$(logged main 'a password is set (FILE__PASSWORD or PASSWORD), but the headless image has no desktop' && echo yes || echo no)"
