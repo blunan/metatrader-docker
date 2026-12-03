@@ -564,7 +564,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1", 8318), Handler).serve_forever()
 PY
     python3 -I tsa.py &
-    until (exec 3<> /dev/tcp/127.0.0.1/8318) 2> /dev/null; do sleep 0.1; done
+    tsa_up=no
+    for _ in $(seq 100); do
+      if (exec 3<> /dev/tcp/127.0.0.1/8318) 2> /dev/null; then tsa_up=yes; break; fi
+      sleep 0.1
+    done
+    [[ "$tsa_up" == yes ]] || { echo "the test timestamp server didn'"'"'t answer within 10 s" >&2; exit 1; }
     for signer in "real:/O=MetaQuotes Ltd/CN=MetaQuotes Ltd" "spoofed:/O=Spoof Ltd/CN=Spoof\/O=MetaQuotes Ltd" "untimed:/O=MetaQuotes Ltd/CN=MetaQuotes Ltd"; do
       name="${signer%%:*}"
       openssl req -newkey rsa:2048 -nodes -subj "${signer#*:}" -keyout "$name.key" -out "$name.csr" 2> /dev/null
@@ -719,7 +724,12 @@ done
 python3 -I tsa.py mstsa 8318 > /dev/null 2>&1 &
 python3 -I tsa.py pytsa 8319 > /dev/null 2>&1 &
 for port in 8318 8319; do
-  until (exec 3<> "/dev/tcp/127.0.0.1/$port") 2> /dev/null; do sleep 0.1; done
+  tsa_up=no
+  for _ in $(seq 100); do
+    if (exec 3<> "/dev/tcp/127.0.0.1/$port") 2> /dev/null; then tsa_up=yes; break; fi
+    sleep 0.1
+  done
+  [[ "$tsa_up" == yes ]] || { echo "the test timestamp server on port $port didn't answer within 10 s" >&2; exit 1; }
 done
 for name in ms-valid ms-revoked ms-spoof ms-rogue py-valid py-revoked py-spoof; do
   port=8318
@@ -743,11 +753,12 @@ verify_in() {
   verify_out="$(docker exec "$run-exec" /opt/mt/verify-signature.sh "$1" "/pki/$2.exe" 2>&1)" || verify_rc=$?
 }
 # verify_refused <description> <kind> <file> <reason> [<text in the report>]: expects exit 1 with
-# the REFUSED line "<file>.exe <reason>", and <text in the report> in what osslsigncode said.
+# the REFUSED line "<file>.exe <reason>", and, when given, <text in the report> in what
+# osslsigncode said (the cases that end before osslsigncode runs have none).
 verify_refused() {
   verify_in "$2" "$3"
   if [[ "$verify_rc" == 1 ]] && grep -qF -- "[mt] REFUSED: $3.exe $4" <<< "$verify_out" &&
-    grep -qF -- "${5:-}" <<< "$verify_out"; then
+    { [[ -z "${5:-}" ]] || grep -qF -- "$5" <<< "$verify_out"; }; then
     pass "$1"
   else
     fail "$1: exit $verify_rc, $(grep -F 'REFUSED' <<< "$verify_out" || echo 'no REFUSED line')"
@@ -786,11 +797,11 @@ verify_refused "T1: a signer whose certificate its CA revoked is refused" micros
 verify_refused "T1: a signer from another organisation is refused" microsoft ms-spoof \
   "has a valid signature, but not from Microsoft Corporation"
 verify_refused "T1: a signer under a CA the pinned roots don't hold is refused, whatever its name" microsoft ms-rogue \
-  "failed its signature check"
+  "failed its signature check" "Error: Certificate not found in local repository: self-signed certificate in certificate chain"
 verify_refused "T1: a signed file with one changed byte is refused" microsoft ms-tampered \
   "failed its signature check" "MISMATCH"
 verify_refused "T1: Python's installer isn't accepted as WebView2's: its chain isn't in Microsoft's roots" microsoft py-valid \
-  "failed its signature check"
+  "failed its signature check" "Error: Certificate not found in local repository: self-signed certificate in certificate chain"
 verify_accepted "T1: Python's installer from the pinned identity chain passes" python py-valid "O=Python Software Foundation"
 verify_refused "T1: Python's revoked signer is refused" python py-revoked \
   "failed its signature check" "Error: certificate revoked"
@@ -885,8 +896,8 @@ terminal_in -e MT_AI_AGENTS=true
 check "T3: MT_AI_AGENTS=true turns both servers on" "[MCP.MetaEditor]|Enable=1|[MCP.MetaTrader]|Enable=1" "$(assistant_text)"
 check_true "T3: ...and the log says so" grep -qF "MetaTrader's AI-agent servers: on (MT_AI_AGENTS=true)" <<< "$terminal_out"
 terminal_in -e MT_AI_AGENTS=true
-check "T3: the same setting again leaves the file, and the log quiet" "[MCP.MetaEditor]|Enable=1|[MCP.MetaTrader]|Enable=1 0" \
-  "$(assistant_text) $(grep -c 'AI-agent servers' <<< "$terminal_out" || true)"
+check "T3: the same setting again leaves the file, and the log quiet, and the script exits 0" "[MCP.MetaEditor]|Enable=1|[MCP.MetaTrader]|Enable=1 0 0" \
+  "$(assistant_text) $(grep -c 'AI-agent servers' <<< "$terminal_out" || true) $terminal_rc"
 terminal_in
 check "T3: without MT_AI_AGENTS the servers are turned off again" "[MCP.MetaEditor]|Enable=0|[MCP.MetaTrader]|Enable=0" "$(assistant_text)"
 check_true "T3: ...and the log says so" grep -qF "MetaTrader's AI-agent servers: off" <<< "$terminal_out"
@@ -1029,7 +1040,7 @@ rc=0
 out="$(docker exec "$run-exec" bash /tmp/init-mt-cert-test 2>&1)" || rc=$?
 check "T24: a link to a certificate that needs renewing doesn't stop the start" 0 "$rc"
 check_true "T24: ...the log warns and says it keeps serving the current one" grep -qF \
-  "[mt-cert] WARNING: /tmp/ssl-link/ssl is a symbolic link, so the desktop's own certificate, which expires soon, isn't renewed. It keeps being served" <<< "$out"
+  "[mt-cert] WARNING: /tmp/ssl-link/ssl is a symbolic link, so the desktop's own certificate, which expires soon or has expired, isn't renewed. It keeps being served as it is" <<< "$out"
 check "T24: ...and the certificate is left as it was" "$before" "$(docker exec "$run-exec" sha256sum /tmp/ssl-link/real/cert.pem)"
 docker exec "$run-exec" rm /tmp/ssl-link/real/cert.pem /tmp/ssl-link/real/cert.key
 rc=0

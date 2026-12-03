@@ -76,13 +76,19 @@ peaks() {
   memory="$(docker exec "$run" cat /sys/fs/cgroup/memory.peak 2> /dev/null || echo unknown)"
   [[ "$memory" == unknown ]] || memory="$((memory / 1048576)) MiB"
   echo "  peak  $1: $pids processes and threads (limit $pids_limit), $memory"
-  refused="$(docker exec "$run" awk '$1 == "max" { print $2 }' /sys/fs/cgroup/pids.events 2> /dev/null || echo unknown)"
-  if [[ "$refused" == 0 ]]; then
-    pass "$1: the process limit ($pids_limit) never refused a process or thread"
-  elif [[ "$refused" == unknown ]]; then
-    echo "  note  $1: this host's cgroups don't report the process limit's refusals"
+  # "absent" only when the exec worked and the file isn't there (cgroup v1); a failed exec is a failure.
+  # shellcheck disable=SC2016
+  if refused="$(docker exec "$run" sh -c '[ -f /sys/fs/cgroup/pids.events ] || { echo absent; exit 0; }
+    awk "\$1 == \"max\" { print \$2 }" /sys/fs/cgroup/pids.events' 2> /dev/null)" && [[ -n "$refused" ]]; then
+    if [[ "$refused" == 0 ]]; then
+      pass "$1: the process limit ($pids_limit) never refused a process or thread"
+    elif [[ "$refused" == absent ]]; then
+      echo "  note  $1: this host's cgroups don't report the process limit's refusals"
+    else
+      fail "$1: the process limit ($pids_limit) refused a process or thread: $refused times"
+    fi
   else
-    fail "$1: the process limit ($pids_limit) refused a process or thread: $refused times"
+    fail "$1: the process limit's refusals couldn't be read from the container"
   fi
 }
 
