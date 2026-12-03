@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Canary: installs and starts MetaTrader in a fresh container, as a first-time user would.
-# Needs internet access: it downloads WebView2 and MetaTrader from their publishers.
+# Needs internet access: it downloads WebView2, MetaTrader, Windows Python and its packages from
+# their publishers (MT_PYTHON=true, so the Python installer's signature check runs too).
 # It can't log in to a broker, so it covers install, start and restart, not trading.
 # Given a headless image, it then runs that on the same /config, as the lockdown guide does.
 #
@@ -76,15 +77,46 @@ finish() {
   ((failures == 0)) || { echo "Last 40 log lines:"; tail -n 40 "$out/$log_file"; exit 1; }
 }
 
-# listeners: what could take a connection in the container: TCP sockets in LISTEN, UDP sockets
-# without a peer, and listening abstract Unix sockets.
+# What could take a connection in the container: TCP sockets in LISTEN, UDP sockets without a
+# peer, and every bound abstract Unix socket (an @ name, which host networking would share with
+# the host): listening streams, but also datagram sockets, which take messages without listening.
+# A name is listed once: the sockets a listener accepts carry its name. A stream socket that's
+# connected without listening is left out, as that's the client's end: one shows up once Wine's
+# services run, bound to a name nobody can connect to. The script runs in the container's shell,
+# so it's single-quoted here.
+# shellcheck disable=SC2016
+listen_script='
+  for f in tcp tcp6; do awk -v f="$f" "NR > 1 && \$4 == \"0A\" { print f, \$2 }" /proc/net/$f; done
+  for f in udp udp6; do awk -v f="$f" "NR > 1 && \$3 ~ /^0+:0000$/ { print f, \$2 }" /proc/net/$f; done
+  awk "NR > 1 && \$8 ~ /^@/ && (\$4 == \"00010000\" || \$5 != \"0001\" || \$6 == \"01\") { print \"unix\", \$8 }" /proc/net/unix'
+
+# listeners: the container's, one line.
 listeners() {
-  # shellcheck disable=SC2016  # the script runs in the container's shell
+  docker exec "$run" sh -c "$listen_script" | sort -u | tr '\n' ' ' | sed 's/ $//'
+}
+
+# webview2_listeners: starts WebView2's browser as MetaTrader's HTML panes do (MetaTrader opens
+# one only when a user asks for the Market or a start page), waits for its processes, and
+# lists every listener seen while they run, one line. They end by themselves a few seconds later,
+# having no page to host, so the sockets are read in a loop in the container. Fails if they don't
+# start within a minute.
+webview2_listeners() {
+  local exe
+  exe="$(docker exec "$run" sh -c 'ls "/config/.wine/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application/"*/msedgewebview2.exe' | head -n 1)"
+  [[ -n "$exe" ]] || return 1
+  docker exec -d -u abc -e DISPLAY=:1 "$run" sh -c \
+    'wine "$1" --embedded-browser-webview=1 --webview-exe-name=terminal64.exe --user-data-dir='\''C:\windows\temp\wv2-canary'\'' --no-sandbox about:blank > /dev/null 2>&1' _ "$exe"
   docker exec "$run" sh -c '
-    for f in tcp tcp6; do awk -v f="$f" "NR > 1 && \$4 == \"0A\" { print f, \$2 }" /proc/net/$f; done
-    for f in udp udp6; do awk -v f="$f" "NR > 1 && \$3 ~ /^0+:0000$/ { print f, \$2 }" /proc/net/$f; done
-    awk "NR > 1 && \$4 == \"00010000\" && \$8 ~ /^@/ { print \"unix\", \$8 }" /proc/net/unix' |
-    sort -u | tr '\n' ' ' | sed 's/ $//'
+    running() { pgrep -c -f "[m]sedgewebview2[.]exe"; }
+    deadline=$(($(date +%s) + 60))
+    until [ "$(running)" -ge 2 ]; do
+      [ "$(date +%s)" -lt "$deadline" ] || exit 1
+      sleep 0.5
+    done
+    while [ "$(running)" -ge 1 ]; do
+      '"$listen_script"'
+      sleep 0.5
+    done' | sort -u | tr '\n' ' ' | sed 's/ $//'
 }
 
 # A generated password, as a first-time user would set; nothing logs in with it.
@@ -99,7 +131,7 @@ docker run -d --name "$run" \
   --cap-add SETUID --cap-add SETGID --cap-add KILL \
   --shm-size 1g --memory 4g --stop-timeout 30 \
   -v "$tmp/password:/run/secrets/password:ro" -e FILE__PASSWORD=/run/secrets/password \
-  -v "$run:/config" "$image" > /dev/null
+  -e MT_PYTHON=true -v "$run:/config" "$image" > /dev/null
 
 started=$SECONDS
 if until_log 'starting MetaTrader' 1 "$install_timeout"; then
@@ -120,13 +152,22 @@ if (($(count 'REFUSED') == 0)); then
 else
   fail "an installer was refused: $(mt_log | grep -F 'REFUSED' | head -n 1)"
 fi
-for signer in 'O=Microsoft Corporation' 'O=MetaQuotes Ltd'; do
+for signer in 'O=Microsoft Corporation' 'O=MetaQuotes Ltd' 'O=Python Software Foundation'; do
   if mt_log | grep -F 'signature ok' | grep -q -F "$signer"; then
     pass "signature checked: $signer"
   else
     fail "no signature check passed for $signer"
   fi
 done
+
+# MT_PYTHON=true: step 4 installs Python and the MetaTrader5 package, and a failure there is fatal
+# on a first install, so MetaTrader starting at all also means Python's step passed.
+python_line="$(mt_log | grep -F 'step 4 of 4 done in' | head -n 1 || true)"
+if [[ -n "$python_line" ]]; then
+  pass "Python and the MetaTrader5 package installed in ${python_line#*done in }"
+else
+  fail "no line saying Python's step finished: $(mt_log | grep -F 'step 4 of 4' | tail -n 1 || true)"
+fi
 
 if until_healthy 300; then
   pass "health check passes"
@@ -153,6 +194,20 @@ else
   fail "screenshot failed"
 fi
 
+# Everything is up: only nginx's HTTPS port may take a connection, with MetaTrader running and
+# again with WebView2's processes running.
+found="$(listeners)"
+if [[ "$found" == 'tcp 00000000:0BB9' ]]; then
+  pass "only HTTPS on 3001 listens, with MetaTrader running"
+else
+  fail "listening, with MetaTrader running: $found"
+fi
+if found="$(webview2_listeners)" && [[ "$found" == 'tcp 00000000:0BB9' ]]; then
+  pass "only HTTPS on 3001 listens, with WebView2's processes running too"
+else
+  fail "listening, with WebView2 running: ${found:-no WebView2 processes within a minute}"
+fi
+
 # A restart must close MetaTrader cleanly and start it again without installing anything.
 docker restart -t 30 "$run" > /dev/null
 if until_log '[mt-stop] MetaTrader closed in' 1 60; then
@@ -166,7 +221,7 @@ else
   fail "MetaTrader didn't come back after the restart"
 fi
 if [[ "$(count 'creating the Wine prefix')" == 1 && "$(count 'install done in')" == 1 &&
-  "$(count '[mt] versions: ')" == 2 ]]; then
+  "$(count 'step 4 of 4 done in')" == 1 && "$(count '[mt] versions: ')" == 2 ]]; then
   pass "the restart kept the Wine prefix, installed nothing and logged the versions again"
 else
   fail "the restart installed again"
@@ -188,7 +243,7 @@ docker run -d --name "$run" \
   --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
   --cap-add SETUID --cap-add SETGID --cap-add KILL \
   --shm-size 1g --memory 4g --stop-timeout 30 \
-  -v "$run:/config" "$headless" > /dev/null
+  -e MT_PYTHON=true -v "$run:/config" "$headless" > /dev/null
 
 if until_log 'starting MetaTrader' 1 300; then
   pass "headless: started MetaTrader"
@@ -200,6 +255,11 @@ if [[ "$(count ' step ')" == 0 ]]; then
   pass "headless: installed nothing on the desktop's /config"
 else
   fail "headless: installed again: $(mt_log | grep -F ' step ' | head -n 1)"
+fi
+if [[ "$(mt_log | grep -F '[mt] versions: ' | tail -n 1)" == *', Python 3.'* ]]; then
+  pass "headless: the Python the desktop installed is there"
+else
+  fail "headless: no Python in the versions line: $(mt_log | grep -F '[mt] versions: ' | tail -n 1)"
 fi
 if until_healthy 300; then
   pass "headless: health check passes"

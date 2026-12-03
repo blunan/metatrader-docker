@@ -158,7 +158,9 @@ refusals_checked() {
 # stands in for a boot: init-mt-access only reads its environment here. Linuxserver's FILE__
 # step is what puts the password file's content in the environment folder, so that's done by
 # hand first (--no-password: it found no file). FILE__PASSWORD defaults to the secret's path
-# (only its being set is read); a later -e overrides it.
+# (only its being set is read); a later -e overrides it. access_target names another container
+# (one of the same image) to run it in.
+access_target=
 access_in() {
   local pw_file="$tmp/password" write_pw=yes
   case "${1:-}" in
@@ -172,7 +174,7 @@ access_in() {
       ;;
   esac
   access_rc=0
-  access_out="$(docker exec -i -e FILE__PASSWORD=/run/secrets/password "$@" "$run-exec" sh -c '
+  access_out="$(docker exec -i -e FILE__PASSWORD=/run/secrets/password "$@" "${access_target:-$run-exec}" sh -c '
     env_dir=/run/s6/container_environment
     rm -rf "$env_dir"
     mkdir -p "$env_dir"
@@ -281,6 +283,15 @@ listeners() {
     for f in tcp tcp6; do awk "NR > 1 && \$4 == \"0A\" { print \$2 }" /proc/net/$f; done
     for f in udp udp6; do awk "NR > 1 { print \$2 }" /proc/net/$f; done' |
     grep -v '^0B00007F:' | sort -u | tr '\n' ' ' | sed 's/ $//'
+}
+
+# abstract_sockets <name>: the bound abstract Unix sockets (an @ name; host networking would share
+# them with the host), each name once. Not only listening streams: a datagram socket takes
+# messages without listening. A stream socket that's connected without listening is the client's
+# end (the sockets a listener accepts carry its name, and it's listed itself).
+abstract_sockets() {
+  docker exec "$run-$1" awk 'NR > 1 && $8 ~ /^@/ && ($4 == "00010000" || $5 != "0001" || $6 == "01") { print $8 }' \
+    /proc/net/unix | sort -u | tr '\n' ' ' | sed 's/ $//'
 }
 
 ip_of() {
@@ -412,9 +423,14 @@ done
 echo "T1, T10, T22, T23: settings that must stop the container"
 # Full boots, in parallel: where the container is the input (no password, so s6 halts it end to
 # end; a mount; a capability). The settings after them only matter to init-mt-access, which runs
-# in one long-lived container (an own certificate and key, so it gets past their checks).
+# in one long-lived container (an own certificate and key, so it gets past their checks), which
+# the installers' signature check and the runtime paths that follow use too: www.microsoft.com is
+# its own loopback, where the test's CRL server answers. A second one runs without
+# no-new-privileges, which can't be turned off inside a container.
 docker run -d --name "$run-exec" --network "$net" "${hardening[@]}" "${own_cert[@]}" \
-  --entrypoint sleep "$image" infinity > /dev/null
+  --add-host www.microsoft.com:127.0.0.1 --entrypoint sleep "$image" infinity > /dev/null
+docker run -d --name "$run-exec-nnp" --network "$net" "${hardening[@]/no-new-privileges:true/no-new-privileges:false}" \
+  "${own_cert[@]}" --entrypoint sleep "$image" infinity > /dev/null
 refused "T1: no password" "no password"
 refused "T10: the Docker socket mounted" "Docker socket is mounted" "${with_password[@]}" -v "$tmp/docker.sock:/var/run/docker.sock:ro"
 refused "T10: SYS_ADMIN (privileged)" "CAP_SYS_ADMIN" "${with_password[@]}" --cap-add SYS_ADMIN
@@ -457,7 +473,19 @@ warned_in "S3: SELKIES_WEBCAM_ENABLED=true|locked" "SELKIES_WEBCAM_ENABLED=true"
 warned_in "S3: the image's own microphone and webcam settings (false|locked) aren't warned about" '!SELKIES_MICROPHONE' \
   -e 'SELKIES_MICROPHONE_ENABLED=false|locked' -e 'SELKIES_WEBCAM_ENABLED=false|locked'
 warned_in "S3: DOCKER_MODS says the mods already ran" "mods already ran as root at this start" -e DOCKER_MODS=example/mod
-docker rm -f -v "$run-exec" > /dev/null
+warned_in "T13: no-new-privileges on: no warning" '!no-new-privileges is off'
+access_target="$run-exec-nnp" warned_in "T13: no-new-privileges off is warned about" \
+  "no-new-privileges is off. It's what keeps a desktop session from becoming root."
+# /config holds saved broker logins: any permission for others on it is warned about, even to enter.
+for mode in 700 750; do
+  docker exec "$run-exec" chmod "$mode" /config
+  warned_in "T14: /config with mode $mode isn't open to other users: no warning" '!/config is open to other users'
+done
+for mode in 701 755; do
+  docker exec "$run-exec" chmod "$mode" /config
+  warned_in "T14: /config with mode $mode is open to other users: warned about" \
+    "/config is open to other users on the host (mode $mode)"
+done
 
 echo "The installers' signature check"
 # An unsigned file must be refused before any network download.
@@ -539,6 +567,418 @@ check_true "Signature check: ...because the signer's organisation is Spoof Ltd" 
 check_true "Signature check: a valid signature without a timestamp is refused" grep -qx "untimed exit 1" <<< "$out"
 check_true "Signature check: ...because it has no trusted timestamp" grep -qF \
   "REFUSED: untimed.exe has a valid signature, but no trusted timestamp." <<< "$out"
+
+echo "WebView2's and Python's signature checks (T1)"
+# verify-signature.sh runs as it is, in $run-exec, against a test PKI shaped like Microsoft's: the
+# pinned roots in /opt/mt/certs are replaced there with the test roots, and www.microsoft.com is
+# the container's own loopback, where a CRL server answers under /pkiops/crl/. Python's signer
+# carries the address of its issuer's CRL, as the real one does. A time-stamp authority for each
+# root signs a copy of a Wine program as each signer.
+cat > "$tmp/pki.sh" << 'PKI'
+set -euo pipefail
+exe=/opt/wine-staging/lib/wine/x86_64-windows/hostname.exe
+mkdir -p /pki /srv/pkiops/crl && cd /pki
+cdp='http://www.microsoft.com/pkiops/crl/Microsoft%20ID%20Verified%20CS%20AOC%20CA%2001.crl'
+# ca <name> <common name> [<parent>]: a CA, the root when it has no parent, with a CRL database.
+ca() {
+  local name="$1" parent="${3:-}"
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=$2" -keyout "$name.key" -out "$name.csr" 2> /dev/null
+  mkdir "$name.db"
+  : > "$name.db/index"
+  echo 01 > "$name.db/crlnumber"
+  cat > "$name.cnf" << CONF
+[ca]
+default_ca = c
+[c]
+database = $PWD/$name.db/index
+crlnumber = $PWD/$name.db/crlnumber
+certificate = $PWD/$name.pem
+private_key = $PWD/$name.key
+default_md = sha256
+default_crl_days = 1
+[ext]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+CONF
+  if [[ -z "$parent" ]]; then
+    openssl x509 -req -in "$name.csr" -signkey "$name.key" -days 2 -extfile "$name.cnf" -extensions ext -out "$name.pem" 2> /dev/null
+    cp "$name.pem" "$name.chain.pem"
+  else
+    openssl x509 -req -in "$name.csr" -CA "$parent.pem" -CAkey "$parent.key" -CAcreateserial -days 2 \
+      -extfile "$name.cnf" -extensions ext -out "$name.pem" 2> /dev/null
+    cat "$name.pem" "$parent.chain.pem" > "$name.chain.pem"
+  fi
+}
+# leaf <name> <issuer> <subject> <extended key usage> [<extension>...]: a certificate. Every
+# certificate also has <name>.chain.pem: itself, then its CAs up to the root, as a signature carries them.
+leaf() {
+  local name="$1" issuer="$2" subject="$3" ext="$4"
+  shift 4
+  openssl req -newkey rsa:2048 -nodes -subj "$subject" -keyout "$name.key" -out "$name.csr" 2> /dev/null
+  printf '%s\n' basicConstraints=CA:FALSE keyUsage=critical,digitalSignature "extendedKeyUsage=$ext" "$@" > "$name.ext"
+  openssl x509 -req -in "$name.csr" -CA "$issuer.pem" -CAkey "$issuer.key" -CAcreateserial -days 2 \
+    -extfile "$name.ext" -out "$name.pem" 2> /dev/null
+  cat "$name.pem" "$issuer.chain.pem" > "$name.chain.pem"
+}
+# revoke <issuer> <leaf>: lists the leaf in the issuer's CRL, as revoked an hour before it signed.
+revoke() {
+  printf 'R\t%s\t%s,keyCompromise\t%s\tunknown\t/CN=%s\n' "$(date -u -d '+1 day' +%y%m%d%H%M%SZ)" \
+    "$(date -u -d '-1 hour' +%y%m%d%H%M%SZ)" "$(openssl x509 -in "$2.pem" -noout -serial | cut -d= -f2)" "$2" \
+    >> "$1.db/index"
+}
+# crl <issuer> <file name>: serves the issuer's CRL (DER) under the name Microsoft's host does.
+crl() {
+  openssl ca -config "$1.cnf" -gencrl -out "$1.crl.pem" 2> /dev/null
+  openssl crl -in "$1.crl.pem" -outform DER -out "/srv/pkiops/crl/$2"
+}
+signer="/O=Microsoft Corporation/CN=Microsoft Corporation"
+python="/O=Python Software Foundation/CN=Python Software Foundation"
+
+# Microsoft's WebView2 chain: root, code signing CA and time-stamp CA, as the real one has.
+ca msroot "Test Microsoft Root"
+ca mscs "Test Microsoft Code Signing PCA" msroot
+ca msts "Test Microsoft Time-Stamp PCA" msroot
+leaf mstsa msts "/CN=Test Microsoft TSA" critical,timeStamping
+for name in valid revoked; do leaf "ms-$name" mscs "$signer" codeSigning; done
+leaf ms-spoof mscs "/O=Spoof Ltd/CN=Spoof\/O=Microsoft Corporation" codeSigning
+# Python's: the ID Verified chain, whose signer's CRL address is in the certificate.
+ca pyroot "Test Identity Verification Root"
+ca pypca "Test ID Verified Code Signing PCA" pyroot
+ca pycs "Test ID Verified CS AOC CA 01" pypca
+ca pyts "Test Public RSA Timestamping CA" pyroot
+leaf pytsa pyts "/CN=Test Python TSA" critical,timeStamping
+for name in valid revoked; do leaf "py-$name" pycs "$python" codeSigning "crlDistributionPoints=URI:$cdp"; done
+leaf py-spoof pycs "/O=Spoof Ltd/CN=Spoof\/O=Python Software Foundation" codeSigning "crlDistributionPoints=URI:$cdp"
+# A signer that says Microsoft Corporation and chains to a CA the roots don't hold.
+ca rogue "Test Rogue Root"
+leaf ms-rogue rogue "$signer" codeSigning
+revoke mscs ms-revoked
+revoke pycs py-revoked
+crl mscs MicCodSigPCA2011_2011-07-08.crl
+cp /srv/pkiops/crl/MicCodSigPCA2011_2011-07-08.crl '/srv/pkiops/crl/Microsoft Code Signing PCA 2024.crl'
+crl msts 'Microsoft Time-Stamp PCA 2010(1).crl'
+crl pyroot 'Microsoft Identity Verification Root Certificate Authority 2020.crl'
+crl pypca 'Microsoft ID Verified Code Signing PCA 2021.crl'
+crl pycs 'Microsoft ID Verified CS AOC CA 01.crl'
+crl pyts 'Microsoft Public RSA Timestamping CA 2020.crl'
+# The pinned roots, replaced for this container.
+cp msroot.pem /opt/mt/certs/microsoft-roots.pem
+cp pyroot.pem /opt/mt/certs/microsoft-identity-root.pem
+
+# One time-stamp authority for each root, on the container's loopback.
+cat > tsa.py << 'PY'
+import http.server, subprocess, sys
+name, port = sys.argv[1], int(sys.argv[2])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        with open(name + ".tsq", "wb") as f:
+            f.write(self.rfile.read(int(self.headers["Content-Length"])))
+        subprocess.run(["openssl", "ts", "-reply", "-config", name + ".tsa.cnf", "-section", "t",
+                        "-queryfile", name + ".tsq", "-out", name + ".tsr"], capture_output=True)
+        with open(name + ".tsr", "rb") as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/timestamp-reply")
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args): pass
+http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+PY
+for name in mstsa pytsa; do
+  echo 01 > "$name.serial"
+  cat > "$name.tsa.cnf" << CONF
+[tsa]
+default_tsa = t
+[t]
+serial = $PWD/$name.serial
+signer_cert = $PWD/$name.pem
+signer_key = $PWD/$name.key
+signer_digest = sha256
+certs = $PWD/$name.chain.pem
+default_policy = 1.2.3.4
+digests = sha256, sha384, sha512
+CONF
+done
+python3 -I tsa.py mstsa 8318 > /dev/null 2>&1 &
+python3 -I tsa.py pytsa 8319 > /dev/null 2>&1 &
+for port in 8318 8319; do
+  until (exec 3<> "/dev/tcp/127.0.0.1/$port") 2> /dev/null; do sleep 0.1; done
+done
+for name in ms-valid ms-revoked ms-spoof ms-rogue py-valid py-revoked py-spoof; do
+  port=8318
+  [[ "$name" == py-* ]] && port=8319
+  osslsigncode sign -certs "$name.chain.pem" -key "$name.key" -h sha256 -ts "http://127.0.0.1:$port" \
+    -in "$exe" -out "$name.exe" > /dev/null 2>&1
+done
+kill %1 %2
+# A signed file with one changed byte in its code.
+for kind in ms py; do
+  python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[4096] ^= 0xFF; open(sys.argv[2], "wb").write(b)' \
+    "$kind-valid.exe" "$kind-tampered.exe"
+done
+PKI
+docker exec -i "$run-exec" bash -s < "$tmp/pki.sh"
+docker exec -d "$run-exec" python3 -I -m http.server 80 --bind 127.0.0.1 --directory /srv
+
+# verify_in <kind> <file>: runs verify-signature.sh on /pki/<file>.exe; sets verify_rc and verify_out.
+verify_in() {
+  verify_rc=0
+  verify_out="$(docker exec "$run-exec" /opt/mt/verify-signature.sh "$1" "/pki/$2.exe" 2>&1)" || verify_rc=$?
+}
+# verify_refused <description> <kind> <file> <reason> [<text in the report>]: expects exit 1 with
+# the REFUSED line "<file>.exe <reason>", and <text in the report> in what osslsigncode said.
+verify_refused() {
+  verify_in "$2" "$3"
+  if [[ "$verify_rc" == 1 ]] && grep -qF -- "[mt] REFUSED: $3.exe $4" <<< "$verify_out" &&
+    grep -qF -- "${5:-}" <<< "$verify_out"; then
+    pass "$1"
+  else
+    fail "$1: exit $verify_rc, $(grep -F 'REFUSED' <<< "$verify_out" || echo 'no REFUSED line')"
+  fi
+}
+# verify_accepted <description> <kind> <file> <signer>
+verify_accepted() {
+  verify_in "$2" "$3"
+  if [[ "$verify_rc" == 0 ]] && grep -F "[mt] signature ok: signed by " <<< "$verify_out" | grep -qF -- "$4"; then
+    pass "$1"
+  else
+    fail "$1: exit $verify_rc, $(tail -n 1 <<< "$verify_out")"
+  fi
+}
+# Each CRL fetch is retried for 15 s, so the cases that end in one run side by side.
+# verify_later <label> <kind> <file>: verify_in in the background; verify_result <label> <description>
+# <reason> reads it, after a wait.
+verify_later() {
+  (
+    rc=0
+    docker exec "$run-exec" /opt/mt/verify-signature.sh "$2" "/pki/$3.exe" > "$tmp/verify-$1.out" 2>&1 || rc=$?
+    echo "$rc" > "$tmp/verify-$1.rc"
+  ) &
+}
+verify_result() {
+  if [[ "$(< "$tmp/verify-$1.rc")" == 1 ]] && grep -qF -- "$3" "$tmp/verify-$1.out"; then
+    pass "$2"
+  else
+    fail "$2: exit $(< "$tmp/verify-$1.rc"), $(grep -F 'REFUSED' "$tmp/verify-$1.out" || echo 'no REFUSED line')"
+  fi
+}
+
+verify_accepted "T1: WebView2's installer from the pinned Microsoft chain passes" microsoft ms-valid "O=Microsoft Corporation"
+verify_refused "T1: a signer whose certificate its CA revoked is refused" microsoft ms-revoked \
+  "failed its signature check" "Error: certificate revoked"
+verify_refused "T1: a signer from another organisation is refused" microsoft ms-spoof \
+  "has a valid signature, but not from Microsoft Corporation"
+verify_refused "T1: a signer under a CA the pinned roots don't hold is refused, whatever its name" microsoft ms-rogue \
+  "failed its signature check"
+verify_refused "T1: a signed file with one changed byte is refused" microsoft ms-tampered \
+  "failed its signature check" "MISMATCH"
+verify_refused "T1: Python's installer isn't accepted as WebView2's: its chain isn't in Microsoft's roots" microsoft py-valid \
+  "failed its signature check"
+verify_accepted "T1: Python's installer from the pinned identity chain passes" python py-valid "O=Python Software Foundation"
+verify_refused "T1: Python's revoked signer is refused" python py-revoked \
+  "failed its signature check" "Error: certificate revoked"
+verify_refused "T1: Python's signer from another organisation is refused" python py-spoof \
+  "has a valid signature, but not from Python Software Foundation"
+verify_refused "T1: Python's installer with one changed byte is refused" python py-tampered \
+  "failed its signature check" "MISMATCH"
+verify_refused "T1: a signer without an ID Verified CRL address isn't taken as Python's" python ms-valid \
+  "has no signature through Microsoft's ID Verified code signing"
+# One CRL missing on the server (the time-stamp CA's for WebView2; the one the signer's certificate
+# names for Python), then the whole server gone.
+docker exec "$run-exec" rm '/srv/pkiops/crl/Microsoft Time-Stamp PCA 2010(1).crl' \
+  '/srv/pkiops/crl/Microsoft ID Verified CS AOC CA 01.crl'
+verify_later ms-missing microsoft ms-valid
+verify_later py-missing python py-valid
+wait
+verify_result ms-missing "T1: WebView2's installer is refused when a CRL can't be fetched" \
+  "can't be checked: Microsoft's revocation lists couldn't be fetched"
+verify_result py-missing "T1: Python's installer is refused when the CRL its signer's certificate names can't be fetched" \
+  "can't be checked: Microsoft's revocation lists couldn't be fetched"
+docker exec "$run-exec" pkill -f 'http.serve[r]'
+verify_later ms-down microsoft ms-valid
+verify_later py-down python py-valid
+wait
+verify_result ms-down "T1: WebView2's installer is refused when Microsoft's CRL host is unreachable" \
+  "can't be checked: Microsoft's revocation lists couldn't be fetched"
+verify_result py-down "T1: Python's installer is refused when Microsoft's CRL host is unreachable" \
+  "can't be checked: Microsoft's revocation lists couldn't be fetched"
+
+echo "The steps that follow MetaTrader's install (T3)"
+# run-terminal.sh and stop-terminal.sh run here as they do after an install, over a made-up
+# installation in /tmp/fakeprefix: the marker files, an empty terminal64.exe, and a user.reg that
+# has Edge as Windows 11 already. A stand-in for wine, ahead of the real one in the PATH, records
+# what it was asked; for taskkill it ends the made-up MetaTrader the way a close does, with
+# MetaTrader rewriting accounts.dat on its way out.
+fake_prefix=/tmp/fakeprefix
+fake_dir="$fake_prefix/drive_c/Program Files/MetaTrader 5"
+docker exec -i "$run-exec" bash -s -- "$fake_prefix" << 'SETUP'
+prefix="$1"
+dir="$prefix/drive_c/Program Files/MetaTrader 5"
+mkdir -p "$dir" /config/log/mt /run/mt /run/s6/container_environment
+touch "$prefix/.prefix-ready" "$prefix/.webview2-installed" "$prefix/.mt5-installed" "$dir/terminal64.exe"
+printf '[Software\\\\Wine\\\\AppDefaults\\\\msedgewebview2.exe] 1700000000\n"Version"="win11"\n' > "$prefix/user.reg"
+cat > /usr/local/bin/wine << 'STUB'
+#!/bin/sh
+echo "$*" >> "$WINEPREFIX/wine.calls"
+case "$1" in
+  --version) echo wine-11.0 ;;
+  taskkill)
+    accounts="$WINEPREFIX/drive_c/Program Files/MetaTrader 5/Config/accounts.dat"
+    if [ -f "$accounts" ]; then printf 'closed badly' > "$accounts"; fi
+    pkill -f '^C:.*terminal64\.exe' ;;
+esac
+STUB
+chmod 755 /usr/local/bin/wine
+chown -R abc: "$prefix" /config/log
+SETUP
+
+# terminal_in [docker exec options...]: runs run-terminal.sh as the desktop user, with an empty
+# log; sets terminal_rc and terminal_out (its exit code, and what it logged).
+terminal_in() {
+  terminal_rc=0
+  terminal_out="$(docker exec -u abc -e "WINEPREFIX=$fake_prefix" "$@" "$run-exec" bash -c '
+    log=/config/log/mt/run-terminal.log
+    : > "$log"
+    rm -f "$WINEPREFIX/wine.calls"
+    rc=0
+    /opt/mt/run-terminal.sh || rc=$?
+    cat "$log"
+    exit "$rc"' 2>&1)" || terminal_rc=$?
+}
+# assistant_set <text>: Config/assistant.ini as MetaTrader writes it: UTF-16LE, a byte order mark first.
+assistant_set() {
+  docker exec -u abc "$run-exec" bash -c '
+    mkdir -p "${1%/*}"
+    { printf "\377\376"; printf "%b" "$2" | iconv -f UTF-8 -t UTF-16LE; } > "$1"' _ "$fake_dir/Config/assistant.ini" "$1"
+}
+# assistant_text: its lines, as text, joined with | (line endings are checked on their own).
+assistant_text() {
+  docker exec "$run-exec" bash -c 'iconv -f UTF-16 -t UTF-8 "$1" | tr -d "\r" | paste -s -d "|"' _ "$fake_dir/Config/assistant.ini"
+}
+
+terminal_in
+check "T3: run-terminal.sh over an installed MetaTrader starts it, with /portable" "0 $fake_dir/terminal64.exe /portable" \
+  "$terminal_rc $(docker exec "$run-exec" tail -n 1 "$fake_prefix/wine.calls")"
+check "T3: no assistant.ini: written with both AI-agent servers off" \
+  "[MCP.MetaEditor]|Enable=0|[MCP.MetaTrader]|Enable=0" "$(assistant_text)"
+check_true "T3: ...and the log says so" grep -qF "MetaTrader's AI-agent servers: off" <<< "$terminal_out"
+check "T3: ...in UTF-16LE with a byte order mark, and CRLF line endings" "ff fe 4" \
+  "$(docker exec "$run-exec" bash -c 'echo "$(od -An -tx1 -N2 "$1" | sed "s/^ *//") $(iconv -f UTF-16 -t UTF-8 "$1" | tr -cd "\r" | wc -c)"' _ "$fake_dir/Config/assistant.ini")"
+terminal_in -e MT_AI_AGENTS=true
+check "T3: MT_AI_AGENTS=true turns both servers on" "[MCP.MetaEditor]|Enable=1|[MCP.MetaTrader]|Enable=1" "$(assistant_text)"
+check_true "T3: ...and the log says so" grep -qF "MetaTrader's AI-agent servers: on (MT_AI_AGENTS=true)" <<< "$terminal_out"
+terminal_in -e MT_AI_AGENTS=true
+check "T3: the same setting again leaves the file, and the log quiet" "[MCP.MetaEditor]|Enable=1|[MCP.MetaTrader]|Enable=1 0" \
+  "$(assistant_text) $(grep -c 'AI-agent servers' <<< "$terminal_out" || true)"
+terminal_in
+check "T3: without MT_AI_AGENTS the servers are turned off again" "[MCP.MetaEditor]|Enable=0|[MCP.MetaTrader]|Enable=0" "$(assistant_text)"
+check_true "T3: ...and the log says so" grep -qF "MetaTrader's AI-agent servers: off" <<< "$terminal_out"
+# A file as MetaTrader keeps it: spaces around =, other keys, another section with its own Enable,
+# a section name in other letters, and one that ends the file without an Enable.
+assistant_set '[MCP.MetaTrader]\r\nEnable = 1\r\nPort=22345\r\n[Other]\r\nEnable=7\r\nName=x\r\n[mcp.metaeditor]\r\nPort=22346\r\n'
+terminal_in
+check "T3: only the servers' Enable lines change; the rest of the file stays" \
+  "[MCP.MetaTrader]|Enable=0|Port=22345|[Other]|Enable=7|Name=x|[mcp.metaeditor]|Port=22346|Enable=0" "$(assistant_text)"
+docker exec -u abc "$run-exec" bash -c 'printf "\377\376A" > "$1"' _ "$fake_dir/Config/assistant.ini"
+terminal_in
+check_true "T3: a file that can't be read is replaced, and the log says so" \
+  grep -qF "Config/assistant.ini couldn't be read, so it's replaced" <<< "$terminal_out"
+check "T3: ...by both servers off" "[MCP.MetaEditor]|Enable=0|[MCP.MetaTrader]|Enable=0" "$(assistant_text)"
+
+# mounts <section>...: each section's Mounted link and where it points, "-" where there's none.
+mounts() {
+  docker exec "$run-exec" bash -c '
+    for section in "${@:2}"; do
+      printf "%s=%s " "$section" "$(readlink "$1/MQL5/$section/Mounted" || echo -)"
+    done' _ "$fake_dir" "$@" | sed 's/ $//'
+}
+sections=(Experts Indicators Scripts Include Libraries Presets)
+terminal_in
+check_true "T3: without /mql5, the log says there's no mount" grep -qF "no /mql5 mount" <<< "$terminal_out"
+check "T3: ...and nothing is linked" "Experts=- Indicators=- Scripts=- Include=- Libraries=- Presets=-" "$(mounts "${sections[@]}")"
+docker exec "$run-exec" sh -c 'mkdir -p /mql5/Experts && chown -R abc: /mql5'
+terminal_in
+check "T3: /mql5 is linked into each MQL5 section as Mounted" \
+  "Experts=/mql5/Experts Indicators=/mql5/Indicators Scripts=/mql5/Scripts Include=/mql5/Include Libraries=/mql5/Libraries Presets=/mql5/Presets" \
+  "$(mounts "${sections[@]}")"
+check_true "T3: ...the log names the six" grep -qF \
+  "/mql5 linked into MQL5 as <section>/Mounted: Experts Indicators Scripts Include Libraries Presets" <<< "$terminal_out"
+check "T3: ...and the sections /mql5 lacked are made there" "Experts Include Indicators Libraries Presets Scripts" \
+  "$(docker exec "$run-exec" ls /mql5 | paste -s -d ' ')"
+# A real folder named Mounted is the user's: left alone, while the rest is linked again.
+docker exec -u abc "$run-exec" bash -c 'rm "$1/MQL5/Scripts/Mounted" && mkdir "$1/MQL5/Scripts/Mounted" && touch "$1/MQL5/Scripts/Mounted/mine"' _ "$fake_dir"
+terminal_in
+check_true "T3: a folder named Mounted that isn't a link is left alone, and the log says so" \
+  grep -qF "MQL5/Scripts/Mounted exists and isn't a link: left alone" <<< "$terminal_out"
+check "T3: ...with what it held, and no link in it" "yes -" \
+  "$(docker exec "$run-exec" bash -c '[[ -f "$1/MQL5/Scripts/Mounted/mine" ]] && echo yes; readlink "$1/MQL5/Scripts/Mounted" || echo -' _ "$fake_dir" | paste -s -d ' ')"
+check_true "T3: ...and the other five are linked" grep -qF \
+  "/mql5 linked into MQL5 as <section>/Mounted: Experts Indicators Include Libraries Presets" <<< "$terminal_out"
+# A mount the desktop user can't write to (read-only): what's missing there is skipped, what's there is linked.
+docker exec "$run-exec" sh -c 'rm -rf /mql5 "$1/MQL5" && mkdir -p /mql5/Experts' _ "$fake_dir"
+terminal_in
+check "T3: a /mql5 that can't be written to: each missing section is skipped, and says so" 5 \
+  "$(grep -c "is missing and can't be created (read-only?): skipped" <<< "$terminal_out" || true)"
+check_true "T3: ...and the one that's there is linked" grep -qF "/mql5 linked into MQL5 as <section>/Mounted: Experts" <<< "$terminal_out"
+check "T3: ...as the only link" "Experts=/mql5/Experts Indicators=- Scripts=- Include=- Libraries=- Presets=-" "$(mounts "${sections[@]}")"
+docker exec "$run-exec" rm -rf /mql5
+
+# stop_in: runs stop-terminal.sh as root over a made-up MetaTrader process, as the desktop user's
+# MetaTrader would be named under Wine; sets stop_log (what it logged to run-terminal.log). Its
+# with-contenv shebang drops the environment for the container's own, so the prefix is put there.
+stop_in() {
+  docker exec -d -u abc "$run-exec" bash -c "$fake_mt"
+  local _
+  for _ in $(seq 1 50); do
+    docker exec "$run-exec" pgrep -f '^C:.*terminal64\.exe' > /dev/null && break
+    sleep 0.2
+  done
+  docker exec "$run-exec" sh -c '
+    : > /config/log/mt/run-terminal.log
+    rm -f /run/mt/stopping "$1/wine.calls"
+    printf %s "$1" > /run/s6/container_environment/WINEPREFIX' _ "$fake_prefix"
+  docker exec "$run-exec" /opt/mt/stop-terminal.sh > /dev/null 2>&1 || true
+  stop_log="$(docker exec "$run-exec" cat /config/log/mt/run-terminal.log)"
+}
+accounts="$fake_dir/Config/accounts.dat"
+docker exec -u abc "$run-exec" bash -c 'mkdir -p "${1%/*}" && printf "logged in" > "$1"' _ "$accounts"
+stop_in
+check "T3: stop-terminal.sh asks MetaTrader to close" "taskkill /im terminal64.exe" "$(docker exec "$run-exec" cat "$fake_prefix/wine.calls")"
+check "T3: accounts.dat is back as it was before MetaTrader's close rewrote it, and no copy is left" "logged in no" \
+  "$(docker exec "$run-exec" bash -c 'echo "$(cat "$1") $([[ -e "$1.mt-stop" ]] && echo yes || echo no)"' _ "$accounts")"
+check_true "T3: ...and the log says it restored it" grep -q "\[mt-stop\] restored Config/accounts.dat from before shutdown for clean restart login\$" <<< "$stop_log"
+docker exec "$run-exec" rm "$accounts"
+stop_in
+check "T3: without an accounts.dat, none is made or restored" "no" \
+  "$(docker exec "$run-exec" bash -c '[[ -e "$1" || -e "$1.mt-stop" ]] && echo yes || echo no' _ "$accounts")"
+check "T3: ...and the log has no restore, but the close" "0 1" \
+  "$(grep -c 'restored Config/accounts.dat' <<< "$stop_log" || true) $(grep -c '\[mt-stop\] MetaTrader closed in' <<< "$stop_log" || true)"
+docker exec "$run-exec" rm -f /run/mt/stopping
+
+echo "T16: the check for abstract sockets sees one"
+# A datagram socket and a listening stream socket, and a client connected to the second: the
+# check lists the first two by name, the stream's once, and not the client's end.
+docker exec -i "$run-exec" sh -c 'cat > /tmp/stray-sockets.py' << 'PY'
+import signal, socket
+datagram = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+datagram.bind("\0stray-datagram")
+listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+listener.bind("\0stray-stream")
+listener.listen()
+client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+client.connect("\0stray-stream")
+signal.pause()
+PY
+docker exec -d "$run-exec" python3 -I /tmp/stray-sockets.py
+found=
+for _ in $(seq 1 50); do
+  found="$(abstract_sockets exec)"
+  [[ "$found" == *stray-stream* ]] && break
+  sleep 0.2
+done
+check "T16: a stray datagram socket and a stray stream listener are found, each once" "@stray-datagram @stray-stream" "$found"
+docker exec "$run-exec" pkill -f stray-sockets.py
+docker rm -f -v "$run-exec" "$run-exec-nnp" > /dev/null
 
 echo "Defaults (T2, T3, T5-T8, T13, T14, T16, T17, T19-T24)"
 # T24: the desktop user's home holds links to root's files from an earlier run, as an EA could
@@ -639,8 +1079,7 @@ if ready main; then
   check "T20: trusted, it's refused for any other name" 000 \
     "$(trusted "https://mt.example.com:3001/" --resolve "mt.example.com:3001:$main_ip")"
   check "T16: listening sockets (only HTTPS on 3001)" "00000000:0BB9" "$(listeners main)"
-  check "T16: listening abstract sockets" 0 \
-    "$(docker exec "$run-main" sh -c 'awk "NR > 1 && \$4 == \"00010000\" && \$8 ~ /^@/" /proc/net/unix | wc -l')"
+  check "T16: bound abstract sockets" "" "$(abstract_sockets main)"
   check "T16: Selkies' socket folder and socket" "2750 abc:mtsock 775 abc:mtsock" \
     "$(docker exec "$run-main" stat -c '%a %U:%G' /run/selkies /run/selkies/selkies.sock | tr '\n' ' ' | sed 's/ $//')"
   check "T17: switching the stream to WebRTC" 403 \

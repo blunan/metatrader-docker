@@ -116,14 +116,17 @@ refused_in() {
 }
 
 # What could take a connection in a network namespace: TCP sockets in LISTEN, UDP sockets without
-# a peer, and listening abstract Unix sockets (an @ name, which host networking would share with
-# the host). The headless image has no ss, so it's read from /proc. The script runs in the
-# container's shell, so it's single-quoted here.
+# a peer, and every bound abstract Unix socket (an @ name, which host networking would share with
+# the host): listening streams, but also datagram sockets, which take messages without listening.
+# A name is listed once: the sockets a listener accepts carry its name. A stream socket that's
+# connected without listening is left out, as that's the client's end: one shows up once Wine's
+# services run, bound to a name nobody can connect to. The headless image has no ss, so it's read
+# from /proc. The script runs in the container's shell, so it's single-quoted here.
 # shellcheck disable=SC2016
 listen_script='
   for f in tcp tcp6; do awk -v f="$f" "NR > 1 && \$4 == \"0A\" { print f, \$2 }" /proc/net/$f; done
   for f in udp udp6; do awk -v f="$f" "NR > 1 && \$3 ~ /^0+:0000$/ { print f, \$2 }" /proc/net/$f; done
-  awk "NR > 1 && \$4 == \"00010000\" && \$8 ~ /^@/ { print \"unix\", \$8 }" /proc/net/unix'
+  awk "NR > 1 && \$8 ~ /^@/ && (\$4 == \"00010000\" || \$5 != \"0001\" || \$6 == \"01\") { print \"unix\", \$8 }" /proc/net/unix'
 
 # listeners <name>: the container's listeners, without Docker's DNS (127.0.0.11).
 listeners() {
@@ -136,6 +139,25 @@ listeners() {
 host_listeners() {
   docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges:true \
     --entrypoint sh "$image" -c "$listen_script" | sort -u
+}
+
+# warned_in <description> <text> <container> [docker exec options]: runs init-mt-access in that
+# long-lived container; expects exit 0 and a WARNING line with <text>. With a leading "!" on
+# <text>, expects no such line.
+warned_in() {
+  local description="$1" text="$2" out rc=0 want=yes found=no
+  if [[ "$text" == '!'* ]]; then
+    text="${text#!}" want=no
+  fi
+  out="$(docker exec "${@:4}" "$run-$3" bash /etc/s6-overlay/s6-rc.d/init-mt-access/run 2>&1)" || rc=$?
+  if grep -F '[mt-access] WARNING:' <<< "$out" | grep -qF -- "$text"; then
+    found=yes
+  fi
+  if [[ "$rc" == 0 && "$found" == "$want" ]]; then
+    pass "$description"
+  else
+    fail "$description: exit $rc, output: $out"
+  fi
 }
 
 # wine_up <name>: starts a Wine program, which starts the same services MetaTrader runs with
@@ -207,6 +229,9 @@ check "H4: unhealthy, MetaTrader isn't running" "MetaTrader isn't running" \
 
 echo "H5: refusals"
 docker run -d --name "$run-exec" --network "$net" "${hardening[@]}" --entrypoint sleep "$image" infinity > /dev/null
+# no-new-privileges can't be turned off inside a container, so its warning needs one without it.
+docker run -d --name "$run-exec-nnp" --network "$net" "${hardening[@]/no-new-privileges:true/no-new-privileges:false}" \
+  --entrypoint sleep "$image" infinity > /dev/null
 refused "H5: the Docker socket mounted" "Docker socket is mounted" -v "$tmp/docker.sock:/var/run/docker.sock:ro"
 refused "H5: SYS_ADMIN (privileged)" "CAP_SYS_ADMIN" --cap-add SYS_ADMIN
 refused "H5: MT_AI_AGENTS=true (its servers would listen)" "MT_AI_AGENTS=true. MetaTrader's AI-agent servers would listen" \
@@ -214,7 +239,38 @@ refused "H5: MT_AI_AGENTS=true (its servers would listen)" "MT_AI_AGENTS=true. M
 refused_in "H5: MT_HEALTH typo" "MT_HEALTH must be" -e MT_HEALTH=trade
 refused_in "H5: MT_LOG_DELETE_DAYS before compression" "MT_LOG_DELETE_DAYS must be more" \
   -e MT_LOG_COMPRESS_DAYS=30 -e MT_LOG_DELETE_DAYS=7
-docker rm -f -v "$run-exec" > /dev/null
+warned_in "H5: no-new-privileges on: no warning" '!no-new-privileges is off' exec
+warned_in "H5: no-new-privileges off is warned about" \
+  "no-new-privileges is off. It keeps MetaTrader and its EAs from gaining privileges through setuid programs." exec-nnp
+docker exec "$run-exec" chmod 700 /config
+warned_in "H5: /config with mode 700 isn't open to other users: no warning" '!/config is open to other users' exec
+docker exec "$run-exec" chmod 755 /config
+warned_in "H5: /config with mode 755 is open to other users: warned about" \
+  "/config is open to other users on the host (mode 755)" exec
+# The listener check's own check: a datagram socket and a listening stream socket on abstract
+# names, and a client connected to the second. The check lists the first two, the stream's once,
+# and not the client's end.
+docker exec -i "$run-exec" sh -c 'cat > /tmp/stray-sockets.py' << 'PY'
+import signal, socket
+datagram = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+datagram.bind("\0stray-datagram")
+listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+listener.bind("\0stray-stream")
+listener.listen()
+client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+client.connect("\0stray-stream")
+signal.pause()
+PY
+docker exec -d "$run-exec" python3 -I /tmp/stray-sockets.py
+found=
+for _ in $(seq 1 50); do
+  found="$(listeners exec)"
+  [[ "$found" == *stray-stream* ]] && break
+  sleep 0.2
+done
+check "H5: a stray datagram socket and a stray stream listener on abstract names are found, each once" \
+  "unix @stray-datagram unix @stray-stream" "$found"
+docker rm -f -v "$run-exec" "$run-exec-nnp" > /dev/null
 
 if [[ "$host_test" == yes ]]; then
   echo "H6: host networking adds no listener to this machine"
