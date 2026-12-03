@@ -46,8 +46,18 @@ if [[ -z "$action" ]]; then
   exit 0
 fi
 
+# /config belongs to the desktop user, who can plant a link where root is about to write; root
+# would follow it and could give the desktop user, say, /opt/mt. Nothing runs as that user yet, so
+# the check can't race. A certificate that stays as it is is only read, so a link there is fine.
+for path in "$dir" "$cert" "$key"; do
+  if [[ -L "$path" ]]; then
+    log "ERROR: $path is a symbolic link, and the desktop's certificate has to be written there. Remove the link, and the container makes its own certificate."
+    exit 1
+  fi
+done
+
 mkdir -p "$dir"
-chown abc:abc "$dir"
+chown -h abc:abc "$dir"
 # Generate atomically via temporary directory.
 new="$(mktemp -d "$dir/.new.XXXXXX")"
 trap 'rm -rf "$new"' EXIT
@@ -62,11 +72,11 @@ if ! openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 
   cat "$new/openssl.log"
   exit 1
 fi
-chown abc:abc "$new/cert.key" "$new/cert.pem"
+chown -h abc:abc "$new/cert.key" "$new/cert.pem"
 chmod 0600 "$new/cert.key"
 chmod 0644 "$new/cert.pem"
-mv -f "$new/cert.key" "$key"
-mv -f "$new/cert.pem" "$cert"
+mv -fT "$new/cert.key" "$key"
+mv -fT "$new/cert.pem" "$cert"
 
 until="$(openssl x509 -in "$cert" -noout -enddate | cut -d= -f2)"
 case "$action" in

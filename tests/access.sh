@@ -282,6 +282,19 @@ notice_window() {
   printf '%s' "$window"
 }
 
+# new_process <name> <process> <old pid>: waits up to 60s for <process> to run under another pid.
+# A service's script becomes its process only after the script's own steps, so a new pid means
+# those steps are done.
+new_process() {
+  local new _
+  for _ in $(seq 1 60); do
+    new="$(docker exec "$run-$1" pgrep -ox "$2" || true)"
+    [[ -n "$new" && "$new" != "$3" ]] && return 0
+    sleep 1
+  done
+  return 1
+}
+
 mt_logs='/config/.wine/drive_c/Program Files/MetaTrader 5/logs'
 # A process named as Wine names MetaTrader's: the health check then goes past its first step.
 fake_mt='exec -a "C:\\Program Files\\MetaTrader 5\\terminal64.exe" sleep 900'
@@ -407,8 +420,16 @@ check_true "Signature check: \"Spoof/O=MetaQuotes Ltd\" as the common name is re
 check_true "Signature check: ...because the signer's organisation is Spoof Ltd" grep -qF \
   "REFUSED: spoofed.exe has a valid signature, but not from MetaQuotes Ltd" <<< "$out"
 
-echo "Defaults (T2, T3, T5-T8, T13, T14, T16, T17, T19-T23)"
-start "$net" main "${with_password[@]}"
+echo "Defaults (T2, T3, T5-T8, T13, T14, T16, T17, T19-T24)"
+# T24: the desktop user's home holds links to root's files from an earlier run, as an EA could
+# leave them: init-selkies-config chowns and writes in it as root at this start.
+mkdir -p "$tmp/home/.config" "$tmp/home/.local/bin"
+ln -s /opt/mt/healthcheck.sh "$tmp/home/.bashrc"
+ln -s /opt/mt "$tmp/home/.config/openbox"
+ln -s /etc/ld.so.preload "$tmp/home/.local/bin/proot"
+docker create --name "$run-main" --network "$net" "${hardening[@]}" "${with_password[@]}" "$image" > /dev/null
+tar -C "$tmp/home" -cf - . | docker cp - "$run-main:/config"
+docker start "$run-main" > /dev/null
 if ready main; then
   t="$run-main:3001"
   check "T2: no login" 401 "$(code "https://$t/")"
@@ -546,6 +567,63 @@ if ready main; then
     sleep 1
   done
   check "MT_PYTHON: Python's warning window stays above the others, and only it" 1 "$above"
+  # T24: the desktop user runs the EAs and owns /config. Root scripts and services mustn't follow
+  # a link it plants there, or an EA could take root's files (here /opt/mt's) as its own.
+  check "T24: init-selkies-config leaves the files links to were pointing at with root" \
+    "root:root root:root none" \
+    "$(docker exec "$run-main" sh -c 'echo "$(stat -c %U:%G /opt/mt /opt/mt/healthcheck.sh | paste -s -d " ") $([ -e /etc/ld.so.preload ] && echo made || echo none)"')"
+  check_true "T24: ...removed the links, and said so" logged main "[mt-init] Removed /config/.bashrc: a link that leaves /config"
+  check "T24: ...and no link is left where they were" "no no" \
+    "$(docker exec "$run-main" sh -c 'echo "$([ -L /config/.bashrc ] && echo yes || echo no) $([ -L /config/.config/openbox ] && echo yes || echo no)"')"
+  check "T24: /defaults stays root's, where nginx's configuration comes from" "root:root" \
+    "$(docker exec "$run-main" stat -c '%U:%G' /defaults)"
+  check "T24: ...and its nginx template and defaults too" "root:root root:root" \
+    "$(docker exec "$run-main" stat -c '%U:%G' /defaults/nginx-site.conf.tmpl /defaults/default.conf | paste -s -d ' ')"
+  rc=0
+  # A file's own mode already keeps the desktop user from editing the template; a folder it owns
+  # would let it delete the template and put its own there.
+  docker exec -u abc "$run-main" touch /defaults/probe > /dev/null 2>&1 || rc=$?
+  check_true "T24: the desktop user can't add to /defaults, so can't replace what's in it" test "$rc" -ne 0
+  check "T24: PulseAudio runs from its own folder, which the desktop user owns" "abc yes" \
+    "$(docker exec "$run-main" sh -c 'echo "$(stat -c %U "$PULSE_RUNTIME_PATH") $([ -S "$PULSE_RUNTIME_PATH/native" ] && echo yes || echo no)"')"
+  # Links in the home folder, where the services chown: the desktop environment's own
+  # .Xresources (svc-de) and .xsettingsd (svc-xsettingsd) are rewritten at each start.
+  docker exec "$run-main" sh -c 'echo "Xft/DPI 98304" > /run/mt/xsettings-probe'
+  docker exec -u abc "$run-main" sh -c '
+    ln -sfn /opt/mt/healthcheck.sh /config/.Xresources
+    ln -sfn /run/mt/xsettings-probe /config/.xsettingsd'
+  old_pid="$(docker exec "$run-main" pgrep -ox xsettingsd || true)"
+  docker exec "$run-main" s6-svc -r /run/service/svc-xsettingsd
+  check_true "T24: svc-xsettingsd starts again" new_process main xsettingsd "$old_pid"
+  check "T24: svc-xsettingsd leaves the file a link points to with root" "root:root" \
+    "$(docker exec "$run-main" stat -c '%U:%G' /run/mt/xsettings-probe)"
+  old_pid="$(docker exec "$run-main" pgrep -ox openbox || true)"
+  docker exec -u abc "$run-main" pkill -x openbox
+  check_true "T24: svc-de starts the desktop again after the desktop user stops it" new_process main openbox "$old_pid"
+  check "T24: svc-de leaves the file a link points to with root" "root:root" \
+    "$(docker exec "$run-main" stat -c '%U:%G' /opt/mt/healthcheck.sh)"
+  docker exec -u abc "$run-main" rm -f /config/.Xresources /config/.xsettingsd
+  docker exec "$run-main" rm -f /run/mt/xsettings-probe
+  # stop-terminal.sh runs as root at shutdown. The log is a link to a file the desktop user owns
+  # but can't write (0444): its touch check passes, and only root's rights could write it.
+  docker exec -u abc "$run-main" sh -c '
+    mv /config/log/mt/run-terminal.log /config/log/mt/run-terminal.log.keep
+    : > /config/stop-target && chmod 0444 /config/stop-target
+    ln -s /config/stop-target /config/log/mt/run-terminal.log'
+  docker exec -d -u abc "$run-main" bash -c "${fake_mt/900/8}"
+  sleep 1
+  out="$(docker exec "$run-main" /opt/mt/stop-terminal.sh 2>&1 || true)"
+  check "T24: stop-terminal.sh doesn't write through the log's link as root" 0 \
+    "$(docker exec "$run-main" stat -c %s /config/stop-target)"
+  check_true "T24: ...and logs to stdout instead" grep -q '\[mt-stop\] asking MetaTrader (pid [0-9]*) to close$' <<< "$out"
+  docker exec -u abc "$run-main" sh -c '
+    rm -f /config/log/mt/run-terminal.log /config/stop-target
+    mv /config/log/mt/run-terminal.log.keep /config/log/mt/run-terminal.log'
+  out="$(docker exec "$run-main" /opt/mt/stop-terminal.sh 2>&1 || true)"
+  check_true "T24: with a log the desktop user can write, it's logged there" \
+    docker exec "$run-main" grep -q "\[mt-stop\] MetaTrader isn't running\$" /config/log/mt/run-terminal.log
+  check "T24: ...and not to stdout" "" "$out"
+  docker exec "$run-main" rm -f /run/mt/stopping
   docker exec -d -u abc "$run-main" bash -c "$fake_mt"
   sleep 1
   check "T22: MT_HEALTH unset: the health check's output is unchanged" \
@@ -864,6 +942,22 @@ if ready tls-copy; then
   fi
 fi
 docker rm -f -v "$run-tls-copy" > /dev/null
+
+echo "A link planted at /config/ssl (T24)"
+# The desktop user plants /config/ssl as a link to /opt/mt, which holds no certificate: the
+# start made one there, and gave /opt/mt to the desktop user. It needs a /config seeded before
+# the start, so the container is created, filled and then started.
+mkdir "$tmp/seed"
+ln -s /opt/mt "$tmp/seed/ssl"
+docker create --name "$run-ssl-link" --network "$net" "${hardening[@]}" "${with_password[@]}" "$image" > /dev/null
+tar -C "$tmp/seed" -cf - ssl | docker cp - "$run-ssl-link:/config"
+docker start "$run-ssl-link" > /dev/null
+timeout 90 docker wait "$run-ssl-link" > /dev/null 2>&1 || true
+check "T24: a link at /config/ssl stops the start" exited "$(docker inspect -f '{{.State.Status}}' "$run-ssl-link")"
+check_true "T24: the log names the link" logged ssl-link "[mt-cert] ERROR: /config/ssl is a symbolic link"
+check "T24: /opt/mt stays root's" "0/0" \
+  "$(docker cp "$run-ssl-link:/opt/mt" - | tar -tvf - --numeric-owner | awk 'NR == 1 { print $2 }')"
+docker rm -f -v "$run-ssl-link" > /dev/null
 
 echo "A VPN sidecar's network (T11)"
 docker run -d --name "$run-tailnet" --network "$net" --cap-add NET_ADMIN --memory 128m --entrypoint sh "$image" \

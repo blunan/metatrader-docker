@@ -138,6 +138,7 @@ ENV TITLE=MetaTrader \
     SELKIES_UI_SIDEBAR_SHOW_VIDEO_SETTINGS='false|locked' \
     NO_WEBCAM=true \
     NO_GAMEPAD=true \
+    PULSE_RUNTIME_PATH=/run/pulse-runtime \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
 # Install WineHQ staging (verified by GPG fingerprint).
@@ -164,6 +165,10 @@ EOF
 # - Clean up stale healthcheck socket on nginx start.
 # - Exclude threads from desktop shutdown signal waiting to prevent a 5s delay.
 # - Defer upload directory creation to init-mt-access.
+# - Keep /defaults root-owned: init-adduser gave it to abc for PulseAudio's runtime files, but
+#   root renders and copies configuration from it (nginx, crontabs). PulseAudio gets its own folder.
+# - Never let root follow a link in abc's home: svc-de, svc-xsettingsd and init-selkies-config
+#   chown and write there, and abc, which runs the EAs, owns /config.
 RUN <<'EOF'
 #!/bin/bash
 set -euo pipefail
@@ -195,6 +200,84 @@ run=/etc/s6-overlay/s6-rc.d/init-nginx/run
 test "$(grep -c -x -F 's6-setuidgid abc mkdir -p ${FILE_MANAGER_PATH}' "$run")" -eq 1
 sed -i '/^s6-setuidgid abc mkdir -p \${FILE_MANAGER_PATH}$/d' "$run"
 test "$(grep -c -F 'mkdir -p ${FILE_MANAGER_PATH}' "$run")" -eq 0
+
+run=/etc/s6-overlay/s6-rc.d/init-adduser/run
+test "$(grep -c -x 'lsiown abc:abc /defaults' "$run")" -eq 1
+sed -i 's|^lsiown abc:abc /defaults$|mkdir -pm 0700 "${PULSE_RUNTIME_PATH}"\nlsiown abc:abc "${PULSE_RUNTIME_PATH}"|' "$run"
+test "$(grep -c -F '/defaults' "$run")" -eq 0
+test "$(grep -c -x -F 'lsiown abc:abc "${PULSE_RUNTIME_PATH}"' "$run")" -eq 1
+
+run=/etc/s6-overlay/s6-rc.d/svc-selkies/run
+test "$(grep -c -x -F '  until [ -f /defaults/pid ]; do' "$run")" -eq 1
+sed -i 's|^  until \[ -f /defaults/pid \]; do$|  until [ -f "${PULSE_RUNTIME_PATH}/pid" ]; do|' "$run"
+test "$(grep -c -x -F '  until [ -f "${PULSE_RUNTIME_PATH}/pid" ]; do' "$run")" -eq 1
+
+# svc-de and svc-xsettingsd are services: abc runs beside them and can swap a link in at any
+# moment. abc writes the files itself, so a link leads nowhere root's rights reach; chown -h
+# never follows one.
+run=/etc/s6-overlay/s6-rc.d/svc-de/run
+test "$(grep -c -x -F '  xrdb "${HOME}/.Xresources"' "$run")" -eq 2
+test "$(grep -c -x -F '  echo "Xcursor.theme: breeze_cursors" > "${HOME}/.Xresources"' "$run")" -eq 1
+test "$(grep -c -x -F 'chown abc:abc "${HOME}/.Xresources"' "$run")" -eq 1
+sed -i \
+  -e 's|^  xrdb "\${HOME}/.Xresources"$|  s6-setuidgid abc xrdb "${HOME}/.Xresources"|' \
+  -e 's|^  echo "Xcursor.theme: breeze_cursors" > "\${HOME}/.Xresources"$|  echo "Xcursor.theme: breeze_cursors" \| s6-setuidgid abc tee "${HOME}/.Xresources" > /dev/null|' \
+  -e 's|^chown abc:abc "\${HOME}/.Xresources"$|chown -h abc:abc "${HOME}/.Xresources"|' "$run"
+test "$(grep -c -x -F '  s6-setuidgid abc xrdb "${HOME}/.Xresources"' "$run")" -eq 2
+test "$(grep -c -x -F '  echo "Xcursor.theme: breeze_cursors" | s6-setuidgid abc tee "${HOME}/.Xresources" > /dev/null' "$run")" -eq 1
+test "$(grep -c -x -F 'chown -h abc:abc "${HOME}/.Xresources"' "$run")" -eq 1
+
+run=/etc/s6-overlay/s6-rc.d/svc-xsettingsd/run
+test "$(grep -c -x -F '  echo "Xft/DPI 98304" > "${HOME}/.xsettingsd"' "$run")" -eq 1
+test "$(grep -c -x -F 'chown abc:abc "${HOME}/.xsettingsd"' "$run")" -eq 1
+sed -i \
+  -e 's|^  echo "Xft/DPI 98304" > "\${HOME}/.xsettingsd"$|  echo "Xft/DPI 98304" \| s6-setuidgid abc tee "${HOME}/.xsettingsd" > /dev/null|' \
+  -e 's|^chown abc:abc "\${HOME}/.xsettingsd"$|chown -h abc:abc "${HOME}/.xsettingsd"|' "$run"
+test "$(grep -c -x -F '  echo "Xft/DPI 98304" | s6-setuidgid abc tee "${HOME}/.xsettingsd" > /dev/null' "$run")" -eq 1
+test "$(grep -c -x -F 'chown -h abc:abc "${HOME}/.xsettingsd"' "$run")" -eq 1
+
+# init-selkies-config runs before any abc process, so a check can't race: it removes the links
+# that leave the home folder from the paths root touches, and chown -h covers the rest.
+run=/etc/s6-overlay/s6-rc.d/init-selkies-config/run
+test "$(grep -c -E 'chown (-R )?(abc|root):abc ' "$run")" -eq 17
+sed -i -E 's/chown (-R )?(abc|root):abc /chown -h \1\2:abc /' "$run"
+test "$(grep -c -E 'chown (-R )?(abc|root):abc ' "$run")" -eq 0
+test "$(grep -c -E 'chown -h (-R )?(abc|root):abc ' "$run")" -eq 17
+cat > /tmp/mt-unlink <<'UNLINK'
+# Root works in the desktop user's home: drop any link there that leaves it.
+mt_unlink() {
+  local path home
+  home="$(realpath -m -- "$HOME")"
+  for path in "$@"; do
+    if [[ -L "$path" && "$(realpath -m -- "$path")" != "$home"/* ]]; then
+      echo "[mt-init] Removed $path: a link that leaves $HOME"
+      rm -f -- "$path"
+    fi
+  done
+}
+mt_unlink "$HOME/.config" "$HOME/.XDG" "$HOME/.local" "$HOME/.local/bin" "$HOME/.bashrc"
+for wm in openbox labwc; do
+  mt_unlink "$HOME/.config/$wm"
+  for file in autostart menu.xml menu.xml.bak rc.xml; do
+    mt_unlink "$HOME/.config/$wm/$file"
+  done
+done
+for file in /proot-apps/*; do
+  mt_unlink "$HOME/.local/bin/${file##*/}"
+done
+mt_unlink "$HOME/.config/eden" "$HOME/.config/azahar-emu" "$HOME/.config/Cemu" \
+  "$HOME/.config/Cemu/controllerProfiles" "$HOME/.config/dolphin-emu" \
+  "$HOME/.local/share" "$HOME/.local/share/xemu" "$HOME/.local/share/xemu/xemu"
+
+UNLINK
+test "$(grep -c -x '# default file copies first run' "$run")" -eq 1
+sed -i '/^# default file copies first run$/r /tmp/mt-unlink' "$run"
+rm /tmp/mt-unlink
+test "$(grep -c -x -F 'mt_unlink() {' "$run")" -eq 1
+test "$(grep -c -x -F 'rm -f /defaults/pid /defaults/native /dev/shm/audio.lock' "$run")" -eq 1
+sed -i 's|^rm -f /defaults/pid /defaults/native /dev/shm/audio.lock$|rm -f "${PULSE_RUNTIME_PATH}/pid" "${PULSE_RUNTIME_PATH}/native" /dev/shm/audio.lock|' "$run"
+test "$(grep -c -F '/defaults/pid' "$run")" -eq 0
+test "$(grep -c -x -F 'rm -f "${PULSE_RUNTIME_PATH}/pid" "${PULSE_RUNTIME_PATH}/native" /dev/shm/audio.lock' "$run")" -eq 1
 EOF
 
 COPY root/ /
