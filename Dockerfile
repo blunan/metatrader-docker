@@ -18,7 +18,7 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # renovate: datasource=github-releases depName=mtrojnar/osslsigncode
 ARG OSSLSIGNCODE_VERSION=2.16
 
-RUN <<'EOF'
+RUN --mount=type=bind,source=build/keys/osslsigncode.asc,target=/tmp/key.asc <<'EOF'
 #!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -31,10 +31,10 @@ src="osslsigncode-$OSSLSIGNCODE_VERSION"
 url="https://github.com/mtrojnar/osslsigncode/releases/download/$OSSLSIGNCODE_VERSION"
 curl -fsSLO "$url/$src.tar.gz"
 curl -fsSLO "$url/$src.tar.gz.asc"
-# Michał Trojnara's release key; Debian's osslsigncode package pins the same one.
+# Michał Trojnara's release key; Debian's osslsigncode package pins the same one. Vendored in
+# build/keys/ (from keyserver.ubuntu.com), since the keyserver times out in CI.
 key=AC915EA30645D9D3D4DAE4FEB1048932DD3AAAA3
-curl -fsSL -o key.asc "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$key"
-gpg --dearmor -o key.gpg key.asc
+gpg --dearmor -o key.gpg /tmp/key.asc
 # VALIDSIG's last field is the primary key's fingerprint, whichever subkey signed.
 gpgv --status-fd 1 --keyring ./key.gpg "$src.tar.gz.asc" "$src.tar.gz" 2> /dev/null |
   awk -v key="$key" '$2 == "VALIDSIG" && $NF == key { ok = 1 } END { exit !ok }'
@@ -65,11 +65,11 @@ ENV HOME=/config \
 
 # Wine, Xvfb and EGL for its display and OpenGL, Python for the status and journal scripts,
 # openssl for the installers' signature checks, and procps for pgrep.
-RUN --mount=type=bind,source=build/install-wine.sh,target=/tmp/install-wine.sh <<'EOF'
+RUN --mount=type=bind,source=build,target=/tmp/build <<'EOF'
 #!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-/tmp/install-wine.sh xvfb libegl1 libegl-mesa0 python3 openssl procps
+/tmp/build/install-wine.sh xvfb libegl1 libegl-mesa0 python3 openssl procps
 apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade -y
 apt-get clean
 rm -rf /var/lib/apt/lists/*
@@ -143,11 +143,11 @@ ENV TITLE=MetaTrader \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
 # Install WineHQ staging (verified by GPG fingerprint).
-RUN --mount=type=bind,source=build/install-wine.sh,target=/tmp/install-wine.sh <<'EOF'
+RUN --mount=type=bind,source=build,target=/tmp/build <<'EOF'
 #!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-/tmp/install-wine.sh
+/tmp/build/install-wine.sh
 
 # Remove unused Docker packages to eliminate base image CVEs.
 apt-get purge -y --auto-remove \
