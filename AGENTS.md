@@ -22,6 +22,7 @@
 - `build/`: scripts the `Dockerfile` runs through bind mounts, never copied into the image.
   - `install-wine.sh`: the pinned WineHQ Staging release, its signing-key check and the debug-symbol strip.
   - `check-image.sh`: build-time checks, including the pinned root CAs.
+  - `keys/`: the vendored WineHQ archive and `osslsigncode` release public keys, so a build fetches no keys; each is still checked against its pinned fingerprint.
 - `compose.yaml`: the canonical deployment configuration.
 - `root/`: files copied into the image.
   - `etc/s6-overlay/s6-rc.d/`: s6-overlay init and service units (such as `init-mt-access`, `svc-mt-log`, `svc-mt-journal`, `mt-stop`).
