@@ -50,7 +50,7 @@ check() {
 
 # Hardening profile matching compose.yaml defaults.
 hardening=(
-  --memory 1g --cpus 1 --pids-limit 1024 --shm-size 256m
+  --memory 1g --cpus 1 --pids-limit 4096 --shm-size 256m
   --security-opt no-new-privileges:true
   --cap-drop ALL
   --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER
@@ -130,15 +130,22 @@ listen_script='
 
 # listeners <name>: the container's listeners, without Docker's DNS (127.0.0.11).
 listeners() {
-  docker exec "$run-$1" sh -c "$listen_script" |
-    grep -v -E '^(tcp|udp)6? 0B00007F:' | sort -u | tr '\n' ' ' | sed 's/ $//'
+  local found
+  # A failed docker exec would otherwise read as "nothing listens".
+  found="$(docker exec "$run-$1" sh -c "$listen_script")" || {
+    echo "docker exec failed"
+    return
+  }
+  { grep -v -E '^(tcp|udp)6? 0B00007F:' <<< "$found" || true; } | sort -u | tr '\n' ' ' | sed 's/ $//'
 }
 
 # host_listeners: the listeners in the namespace host-network containers share: the host's own
 # on Linux, the VM's on Docker Desktop.
 host_listeners() {
-  docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges:true \
-    --entrypoint sh "$image" -c "$listen_script" | sort -u
+  local found
+  found="$(docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges:true \
+    --entrypoint sh "$image" -c "$listen_script")" || return 1
+  sort -u <<< "$found"
 }
 
 # warned_in <description> <text> <container> [docker exec options]: runs init-mt-access in that
@@ -188,11 +195,11 @@ else
 fi
 check "H1: health check summary" yes \
   "$(logged main '[mt-access] Health check: MetaTrader.' && echo yes || echo no)"
-check "H1: no nginx, Selkies or PulseAudio in the image" "" \
-  "$(docker exec "$run-main" sh -c 'command -v nginx selkies pulseaudio' || true)"
+check "H1: no nginx, Selkies or PulseAudio in the image" "end" \
+  "$(docker exec "$run-main" sh -c 'command -v nginx selkies pulseaudio; echo end')"
 
 # The name is split in the script so that pgrep -f doesn't match the shell running it.
-check "P1: no svc-edge-oom service or process (WebView2 is never installed here)" none \
+check "H1: no svc-edge-oom service or process (WebView2 is never installed here)" none \
   "$(docker exec "$run-main" sh -c '
     name=svc-edge-; name="${name}oom"
     if [ -e "/etc/s6-overlay/s6-rc.d/$name" ] || [ -e "/run/service/$name" ] || pgrep -f "$name" > /dev/null; then
@@ -285,8 +292,9 @@ if [[ "$host_test" == yes ]]; then
     "$(logged host 'host networking: nothing listens, but MetaTrader and EAs can reach' && echo yes || echo no)"
   if until_logged host 'the MetaTrader download failed' 300; then
     check "H6: Wine's services run" yes "$(wine_up host)"
+    after="$(host_listeners)"
     check "H6: no new listener on this machine (TCP, UDP or abstract Unix sockets)" "" \
-      "$(comm -13 <(echo "$before") <(host_listeners) | tr '\n' ' ' | sed 's/ $//')"
+      "$(comm -13 <(echo "$before") <(echo "$after") | tr '\n' ' ' | sed 's/ $//')"
   else
     fail "H6: no download attempt within 5 minutes"
   fi

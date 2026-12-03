@@ -14,13 +14,6 @@ map $mt_trusted_proxy $mt_forwarded_for {
 log_format mt '$remote_addr forwarded="$mt_forwarded_for" user=$remote_user '
                '[$time_local] "$request" $status $body_bytes_sent "$http_user_agent"';
 
-# Bounds password guessing: only the 401s count (see @mt_unauthorized), so pages, assets and
-# the stream are never throttled. 30 a minute plus a burst of 20 leaves room for a person's
-# wrong passwords and reloads, and caps a guesser at 30 tries a minute. Behind a trusted proxy
-# the key is the proxy's address, so a guesser shares the bucket with its users: they get
-# 429 until the guesser stops, but the password isn't exposed to more guesses.
-limit_req_zone $binary_remote_addr zone=mt_auth:1m rate=30r/m;
-
 server {
   listen MT_LISTEN ssl;
   ssl_certificate     MT_CERT;
@@ -32,10 +25,6 @@ server {
 
   auth_basic           "Login";
   auth_basic_user_file /etc/nginx/.htpasswd;
-  error_page 401 @mt_unauthorized;
-  limit_req_status 429;
-  # The 429s are in the access log; at "warn" they stay out of the error log.
-  limit_req_log_level warn;
 
   # Security headers applied to all responses.
   add_header Content-Security-Policy "frame-ancestors 'self'" always;
@@ -51,17 +40,6 @@ server {
 
   # Anything outside SUBFOLDER, when SUBFOLDER isn't "/".
   include /etc/nginx/mt/outside-subfolder.conf;
-
-  # Counts each 401 against mt_auth. limit_req runs before the access phase that answers 401,
-  # and "return" before limit_req, so a static file gives the response its body. The status
-  # stays 401 (error_page without "="), and WWW-Authenticate and the server's headers carry over.
-  location @mt_unauthorized {
-    auth_basic off;
-    limit_req zone=mt_auth burst=20 nodelay;
-    default_type text/plain;
-    root /etc/nginx/mt;
-    rewrite ^ /unauthorized break;
-  }
 
   # Selkies' web client: static files only.
   location MT_SUBFOLDER {

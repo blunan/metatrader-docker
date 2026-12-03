@@ -410,7 +410,6 @@ if [[ "$image" == desktop ]]; then
   # 7. Render nginx site and healthcheck endpoints.
   mkdir -p "$conf_dir"
   printf 'ok\n' > "$conf_dir/healthz"
-  printf 'Unauthorized\n' > "$conf_dir/unauthorized"
   : > "$conf_dir/allow.conf"
   : > "$conf_dir/trusted-proxies.geo"
   for net in "${trusted[@]}"; do

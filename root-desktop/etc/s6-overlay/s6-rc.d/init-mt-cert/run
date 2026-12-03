@@ -49,8 +49,14 @@ fi
 # /config belongs to the desktop user, who can plant a link where root is about to write; root
 # would follow it and could give the desktop user, say, /opt/mt. Nothing runs as that user yet, so
 # the check can't race. A certificate that stays as it is is only read, so a link there is fine.
+# A renewal that can't be written isn't worth stopping a trading container: the current certificate
+# is still valid for days, and keeps being served.
 for path in "$dir" "$cert" "$key"; do
   if [[ -L "$path" ]]; then
+    if [[ "$action" == renewed ]]; then
+      log "WARNING: $path is a symbolic link, so the desktop's own certificate, which expires soon, isn't renewed. It keeps being served until it expires. Remove the link, and the container renews it at the next start."
+      exit 0
+    fi
     log "ERROR: $path is a symbolic link, and the desktop's certificate has to be written there. Remove the link, and the container makes its own certificate."
     exit 1
   fi

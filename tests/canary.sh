@@ -19,6 +19,7 @@ out="${CANARY_OUT:-$tmp/out}"
 install_timeout=1200                           # first install: ~5 min normally, retries add more
 stable_s=300                                   # a debugger or crash loop restarts within this
 max_errors=5                                   # install retries (every 60 s) before giving up
+pids_limit=4096                                # compose.yaml's pids_limit
 passes=0
 failures=0
 log_file=container.log
@@ -64,6 +65,25 @@ until_healthy() {
     sleep 5
   done
   return 1
+}
+
+# peaks <label>: reports the container's highest process and thread count and memory use so far,
+# and fails if the process limit refused a fork or thread (a refusal looks like a crash). Read
+# before a restart, which starts a new cgroup.
+peaks() {
+  local pids memory refused
+  pids="$(docker exec "$run" cat /sys/fs/cgroup/pids.peak 2> /dev/null || echo unknown)"
+  memory="$(docker exec "$run" cat /sys/fs/cgroup/memory.peak 2> /dev/null || echo unknown)"
+  [[ "$memory" == unknown ]] || memory="$((memory / 1048576)) MiB"
+  echo "  peak  $1: $pids processes and threads (limit $pids_limit), $memory"
+  refused="$(docker exec "$run" awk '$1 == "max" { print $2 }' /sys/fs/cgroup/pids.events 2> /dev/null || echo unknown)"
+  if [[ "$refused" == 0 ]]; then
+    pass "$1: the process limit ($pids_limit) never refused a process or thread"
+  elif [[ "$refused" == unknown ]]; then
+    echo "  note  $1: this host's cgroups don't report the process limit's refusals"
+  else
+    fail "$1: the process limit ($pids_limit) refused a process or thread: $refused times"
+  fi
 }
 
 finish() {
@@ -124,12 +144,13 @@ openssl rand -base64 24 > "$tmp/password"
 chmod 0644 "$tmp/password"
 
 echo "Canary on $image"
-# Same hardening and limits as compose.yaml; no published port, since nothing connects.
+# Same hardening and limits as compose.yaml (pids_limit too: the peaks below say how much room
+# it leaves); no published port, since nothing connects.
 docker run -d --name "$run" \
   --security-opt no-new-privileges:true --cap-drop ALL \
   --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
   --cap-add SETUID --cap-add SETGID --cap-add KILL \
-  --shm-size 1g --memory 4g --stop-timeout 30 \
+  --shm-size 1g --memory 4g --pids-limit "$pids_limit" --stop-timeout 30 \
   -v "$tmp/password:/run/secrets/password:ro" -e FILE__PASSWORD=/run/secrets/password \
   -e MT_PYTHON=true -v "$run:/config" "$image" > /dev/null
 
@@ -208,6 +229,7 @@ else
   fail "listening, with WebView2 running: ${found:-no WebView2 processes within a minute}"
 fi
 
+peaks "desktop"
 # A restart must close MetaTrader cleanly and start it again without installing anything.
 docker restart -t 30 "$run" > /dev/null
 if until_log '[mt-stop] MetaTrader closed in' 1 60; then
@@ -226,6 +248,7 @@ if [[ "$(count 'creating the Wine prefix')" == 1 && "$(count 'install done in')"
 else
   fail "the restart installed again"
 fi
+peaks "desktop after the restart"
 
 if [[ -z "$headless" ]]; then
   finish
@@ -242,7 +265,7 @@ docker run -d --name "$run" \
   --security-opt no-new-privileges:true --cap-drop ALL \
   --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
   --cap-add SETUID --cap-add SETGID --cap-add KILL \
-  --shm-size 1g --memory 4g --stop-timeout 30 \
+  --shm-size 1g --memory 4g --pids-limit "$pids_limit" --stop-timeout 30 \
   -e MT_PYTHON=true -v "$run:/config" "$headless" > /dev/null
 
 if until_log 'starting MetaTrader' 1 300; then
@@ -280,6 +303,7 @@ if [[ -z "$found" ]]; then
 else
   fail "headless: listening: $found"
 fi
+peaks "headless"
 docker restart -t 30 "$run" > /dev/null
 if until_log '[mt-stop] MetaTrader closed in' 1 60; then
   pass "headless: MetaTrader closed cleanly on restart"
@@ -291,5 +315,6 @@ if until_log 'starting MetaTrader' 2 300 && until_healthy 300; then
 else
   fail "headless: MetaTrader didn't come back after the restart"
 fi
+peaks "headless after the restart"
 
 finish

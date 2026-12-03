@@ -1,27 +1,30 @@
 #!/usr/bin/with-contenv bash
 # shellcheck shell=bash
 # svc-edge-oom: Adjusts WebView2 (msedgewebview2.exe) oom_score_adj to 1000 so
-# kernel OOM killer terminates HTML renderers before MetaTrader.
+# kernel OOM killer terminates HTML renderers before MetaTrader. It also says when the
+# container reaches its memory or process limit, which Docker reports nowhere else.
 set -euo pipefail
 
 if (( EUID == 0 )); then
   exec s6-setuidgid abc "$0"
 fi
 
-events=/sys/fs/cgroup/memory.events
-# Bash builtins only: this loop runs for the life of the container.
-oom_kills() {
+# event_count <file> <key>: the cgroup's count for <key>, 0 where the file is missing (no limit,
+# or cgroup v1). Bash builtins only: this loop runs for the life of the container.
+event_count() {
   local key value
   while read -r key value; do
-    if [[ "$key" == oom_kill ]]; then
+    if [[ "$key" == "$2" ]]; then
       echo "$value"
       return
     fi
-  done 2> /dev/null < "$events" || true
+  done 2> /dev/null < "$1" || true
   echo 0
 }
 
-reported="$(oom_kills)"
+reported="$(event_count /sys/fs/cgroup/memory.events oom_kill)"
+# From 0, not from now: a refused fork can stop this loop too (set -e), and s6 starts it again.
+reported_pids=0
 while true; do
   for pid in $(pgrep -u "$EUID" -f 'msedgewebview2\.exe' || true); do
     score=
@@ -30,10 +33,17 @@ while true; do
       echo 1000 2> /dev/null > "/proc/$pid/oom_score_adj" || true
     fi
   done
-  kills="$(oom_kills)"
+  kills="$(event_count /sys/fs/cgroup/memory.events oom_kill)"
   if (( ${kills:-0} > ${reported:-0} )); then
     echo "[mt-edge-oom] The container reached its memory limit (mem_limit), and the kernel stopped a process to free memory ($kills so far). An HTML pane that went blank comes back when it's closed and reopened. If this happens often, raise mem_limit."
     reported="$kills"
+  fi
+  # "max" counts the forks and threads the pids limit refused: Wine and the Strategy Tester's
+  # agents start many threads, and a refusal looks like a crash.
+  refused="$(event_count /sys/fs/cgroup/pids.events max)"
+  if (( ${refused:-0} > ${reported_pids:-0} )); then
+    echo "[mt-edge-oom] The container reached its process limit (pids_limit), and a process or thread couldn't start ($refused times so far). MetaTrader or its agents may have failed or closed. Raise pids_limit in compose.yaml (--pids-limit with docker run)."
+    reported_pids="$refused"
   fi
   sleep 5
 done

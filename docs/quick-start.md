@@ -66,7 +66,7 @@ Start the container and follow the logs:
       --security-opt no-new-privileges:true \
       --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
       --cap-add SETUID --cap-add SETGID --cap-add KILL \
-      --shm-size 1g --memory 4g --pids-limit 1024 \
+      --shm-size 1g --memory 4g --pids-limit 4096 \
       -e FILE__PASSWORD=/run/secrets/password \
       -v "$PWD/secrets/password:/run/secrets/password:ro" \
       -v "$PWD/data:/config" \
@@ -79,7 +79,7 @@ Start the container and follow the logs:
 Initial provisioning downloads and installs WebView2 and MetaTrader (~2–3 minutes). The container is ready when logs show `starting MetaTrader`. Press `Ctrl+C` to detach from logs.
 
 !!! tip "On a shared server"
-    Cap log file growth (the container already caps its processes and threads at 1024):
+    Cap log file growth (the `pids_limit` setting in `compose.yaml`, or `--pids-limit` with `docker run`, already caps the container's processes and threads at 4096):
 
     === "Compose"
 

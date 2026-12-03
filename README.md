@@ -73,7 +73,7 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]   # required for desktop startup
     shm_size: 1gb
     mem_limit: 4g                              # 6g for heavy HTML pane usage (Help, Market)
-    pids_limit: 1024                           # caps runaway processes and threads (Wine counts threads)
+    pids_limit: 4096                           # caps runaway processes and threads; Wine counts threads, each Strategy Tester agent adds more
     environment:
       FILE__PASSWORD: /run/secrets/password
     secrets: [password]

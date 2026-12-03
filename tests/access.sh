@@ -61,7 +61,7 @@ check_true() {
 
 # Hardening profile matching compose.yaml defaults.
 hardening=(
-  --memory 1g --cpus 1 --pids-limit 1024 --shm-size 256m
+  --memory 1g --cpus 1 --pids-limit 4096 --shm-size 256m
   --security-opt no-new-privileges:true
   --cap-drop ALL
   --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER
@@ -254,6 +254,13 @@ logged() {
   grep -qF -- "$2" <<< "$logs"
 }
 
+# logged_re <name> <extended regex>: the same, as a regular expression.
+logged_re() {
+  local logs
+  logs="$(docker logs "$run-$1" 2>&1)"
+  grep -qE -- "$2" <<< "$logs"
+}
+
 # until_logged <name> <text>: waits up to 120s for text to appear in container log.
 until_logged() {
   local _
@@ -290,8 +297,14 @@ listeners() {
 # messages without listening. A stream socket that's connected without listening is the client's
 # end (the sockets a listener accepts carry its name, and it's listed itself).
 abstract_sockets() {
-  docker exec "$run-$1" awk 'NR > 1 && $8 ~ /^@/ && ($4 == "00010000" || $5 != "0001" || $6 == "01") { print $8 }' \
-    /proc/net/unix | sort -u | tr '\n' ' ' | sed 's/ $//'
+  local sockets
+  # A failed docker exec would otherwise read as "no sockets".
+  sockets="$(docker exec "$run-$1" awk 'NR > 1 && $8 ~ /^@/ && ($4 == "00010000" || $5 != "0001" || $6 == "01") { print $8 }' \
+    /proc/net/unix)" || {
+    echo "docker exec failed"
+    return
+  }
+  sort -u <<< "$sockets" | tr '\n' ' ' | sed 's/ $//'
 }
 
 ip_of() {
@@ -362,6 +375,8 @@ notice_window() {
 # those steps are done.
 new_process() {
   local new _
+  # An empty baseline means the process wasn't running before the restart: nothing to compare.
+  [[ -n "$3" ]] || return 1
   for _ in $(seq 1 60); do
     new="$(docker exec "$run-$1" pgrep -ox "$2" || true)"
     [[ -n "$new" && "$new" != "$3" ]] && return 0
@@ -464,15 +479,17 @@ refused_in "T23: MT_LOG_DELETE_DAYS=4000" "MT_LOG_DELETE_DAYS must be a whole nu
 refused_in "T23: deletion no later than compression" "MT_LOG_DELETE_DAYS must be more than MT_LOG_COMPRESS_DAYS" \
   -e MT_LOG_COMPRESS_DAYS=30 -e MT_LOG_DELETE_DAYS=30
 refusals_checked
+echo "Warnings for settings the container accepts (T3, T13)"
 # The warnings: what the container accepts but names. Runs end to end, so they come after the refusals.
-warned_in "S3: no warning for the default desktop settings" '!SELKIES_'
-warned_in "S3: HARDEN_DESKTOP=false" "HARDEN_DESKTOP is off" -e HARDEN_DESKTOP=false
-warned_in "S3: SELKIES_COMMAND_ENABLED=true" "SELKIES_COMMAND_ENABLED=true" -e SELKIES_COMMAND_ENABLED=true
-warned_in "S3: SELKIES_MICROPHONE_ENABLED=true" "SELKIES_MICROPHONE_ENABLED=true" -e SELKIES_MICROPHONE_ENABLED=true
-warned_in "S3: SELKIES_WEBCAM_ENABLED=true|locked" "SELKIES_WEBCAM_ENABLED=true" -e 'SELKIES_WEBCAM_ENABLED=true|locked'
-warned_in "S3: the image's own microphone and webcam settings (false|locked) aren't warned about" '!SELKIES_MICROPHONE' \
+warned_in "T3: no warning for the default desktop settings" '!SELKIES_'
+warned_in "T3: HARDEN_DESKTOP=false" "HARDEN_DESKTOP is off" -e HARDEN_DESKTOP=false
+warned_in "T3: SELKIES_COMMAND_ENABLED=true" "SELKIES_COMMAND_ENABLED=true" -e SELKIES_COMMAND_ENABLED=true
+warned_in "T3: SELKIES_MICROPHONE_ENABLED=true" "SELKIES_MICROPHONE_ENABLED=true" -e SELKIES_MICROPHONE_ENABLED=true
+warned_in "T3: SELKIES_WEBCAM_ENABLED=true|locked" "SELKIES_WEBCAM_ENABLED=true" -e 'SELKIES_WEBCAM_ENABLED=true|locked'
+# "!SELKIES_" fails on a warning that names either setting.
+warned_in "T3: the image's own microphone and webcam settings (false|locked) aren't warned about" '!SELKIES_' \
   -e 'SELKIES_MICROPHONE_ENABLED=false|locked' -e 'SELKIES_WEBCAM_ENABLED=false|locked'
-warned_in "S3: DOCKER_MODS says the mods already ran" "mods already ran as root at this start" -e DOCKER_MODS=example/mod
+warned_in "T3: DOCKER_MODS says the mods already ran" "mods already ran as root at this start" -e DOCKER_MODS=example/mod
 warned_in "T13: no-new-privileges on: no warning" '!no-new-privileges is off'
 access_target="$run-exec-nnp" warned_in "T13: no-new-privileges off is warned about" \
   "no-new-privileges is off. It's what keeps a desktop session from becoming root."
@@ -547,7 +564,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1", 8318), Handler).serve_forever()
 PY
     python3 -I tsa.py &
-    sleep 1
+    until (exec 3<> /dev/tcp/127.0.0.1/8318) 2> /dev/null; do sleep 0.1; done
     for signer in "real:/O=MetaQuotes Ltd/CN=MetaQuotes Ltd" "spoofed:/O=Spoof Ltd/CN=Spoof\/O=MetaQuotes Ltd" "untimed:/O=MetaQuotes Ltd/CN=MetaQuotes Ltd"; do
       name="${signer%%:*}"
       openssl req -newkey rsa:2048 -nodes -subj "${signer#*:}" -keyout "$name.key" -out "$name.csr" 2> /dev/null
@@ -885,6 +902,25 @@ check_true "T3: a file that can't be read is replaced, and the log says so" \
   grep -qF "Config/assistant.ini couldn't be read, so it's replaced" <<< "$terminal_out"
 check "T3: ...by both servers off" "[MCP.MetaEditor]|Enable=0|[MCP.MetaTrader]|Enable=0" "$(assistant_text)"
 
+# MT_PYTHON=true with a download that isn't a signed installer (a stand-in curl writes it, as the
+# network is closed): verify-signature.sh refuses it before it runs, and MetaTrader starts all the
+# same. The stand-in wine records every call.
+docker exec -i "$run-exec" sh -c 'cat > /usr/local/bin/curl && chmod 755 /usr/local/bin/curl' << 'STUB'
+#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done
+printf 'not the Python installer' > "$out"
+STUB
+terminal_in -e MT_PYTHON=true
+docker exec "$run-exec" rm -f /usr/local/bin/curl
+check "T3: an unsigned Python installer is refused, and MetaTrader starts all the same" "0 1 1" \
+  "$terminal_rc $(grep -c -E "\[mt\] REFUSED: python-[0-9.]+-amd64\.exe has no signature through Microsoft's ID Verified code signing, which signs Python's installers\.\$" <<< "$terminal_out" || true) $(grep -c 'starting MetaTrader$' <<< "$terminal_out" || true)"
+check_true "T3: ...the log says it wasn't run, and the next start tries again" grep -qF \
+  "the Python installer didn't pass its signature check, so it wasn't run. MetaTrader starts all the same, and the next start tries again." <<< "$terminal_out"
+check "T3: ...and wine was never given the installer, only MetaTrader" "$fake_dir/terminal64.exe /portable" \
+  "$(docker exec "$run-exec" grep -v -x -e '--version' "$fake_prefix/wine.calls")"
+check "T3: ...and Python isn't marked as installed" no \
+  "$(docker exec "$run-exec" sh -c '[ -e "$1/.python-installed" ] && echo yes || echo no' _ "$fake_prefix")"
+
 # mounts <section>...: each section's Mounted link and where it points, "-" where there's none.
 mounts() {
   docker exec "$run-exec" bash -c '
@@ -978,6 +1014,34 @@ for _ in $(seq 1 50); do
 done
 check "T16: a stray datagram socket and a stray stream listener are found, each once" "@stray-datagram @stray-stream" "$found"
 docker exec "$run-exec" pkill -f stray-sockets.py
+
+echo "A link where the certificate is only renewed (T24)"
+# init-mt-cert on another folder than /config/ssl, which holds this container's own certificate:
+# the desktop's own certificate 10 days from expiry sits behind a link.
+docker exec "$run-exec" sh -c '
+  sed "s|^dir=/config/ssl\$|dir=/tmp/ssl-link/ssl|" /etc/s6-overlay/s6-rc.d/init-mt-cert/run > /tmp/init-mt-cert-test
+  mkdir -p /tmp/ssl-link/real
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 10 \
+    -subj /O=metatrader-docker/CN=localhost -out /tmp/ssl-link/real/cert.pem -keyout /tmp/ssl-link/real/cert.key 2> /dev/null
+  ln -s real /tmp/ssl-link/ssl'
+before="$(docker exec "$run-exec" sha256sum /tmp/ssl-link/real/cert.pem)"
+rc=0
+out="$(docker exec "$run-exec" bash /tmp/init-mt-cert-test 2>&1)" || rc=$?
+check "T24: a link to a certificate that needs renewing doesn't stop the start" 0 "$rc"
+check_true "T24: ...the log warns and says it keeps serving the current one" grep -qF \
+  "[mt-cert] WARNING: /tmp/ssl-link/ssl is a symbolic link, so the desktop's own certificate, which expires soon, isn't renewed. It keeps being served" <<< "$out"
+check "T24: ...and the certificate is left as it was" "$before" "$(docker exec "$run-exec" sha256sum /tmp/ssl-link/real/cert.pem)"
+docker exec "$run-exec" rm /tmp/ssl-link/real/cert.pem /tmp/ssl-link/real/cert.key
+rc=0
+out="$(docker exec "$run-exec" bash /tmp/init-mt-cert-test 2>&1)" || rc=$?
+check "T24: a link where a certificate has to be made still stops the start" 1 "$rc"
+check_true "T24: ...and the log names the link" grep -qF "[mt-cert] ERROR: /tmp/ssl-link/ssl is a symbolic link" <<< "$out"
+docker exec "$run-exec" rm -rf /tmp/ssl-link /tmp/init-mt-cert-test
+
+# Root's scripts take PULSE_RUNTIME_PATH's folder as written: a setting of the user's can't send
+# their chown, mkdir or rm elsewhere.
+check "T24: root's PulseAudio paths don't read PULSE_RUNTIME_PATH" "0 0 0 5" \
+  "$(docker exec "$run-exec" sh -c 'cd /etc/s6-overlay/s6-rc.d && echo "$(grep -c PULSE_RUNTIME_PATH init-adduser/run) $(grep -c PULSE_RUNTIME_PATH init-selkies-config/run) $(grep -c PULSE_RUNTIME_PATH svc-selkies/run) $(grep -h -o /run/pulse-runtime init-adduser/run init-selkies-config/run svc-selkies/run | wc -l)"')"
 docker rm -f -v "$run-exec" "$run-exec-nnp" > /dev/null
 
 echo "Defaults (T2, T3, T5-T8, T13, T14, T16, T17, T19-T24)"
@@ -1016,10 +1080,11 @@ if ready main; then
   else
     pass "T13: no sudo for the desktop user"
   fi
-  check "T13: runnable terminals" "" "$(docker exec "$run-main" sh -c '
+  # "end" proves the command ran: a failed docker exec prints nothing, as no terminals would.
+  check "T13: runnable terminals" "end" "$(docker exec "$run-main" sh -c '
     for n in xterm st stterm uxterm lxterminal gnome-terminal konsole xfce4-terminal terminator foot weston-terminal; do
       p=$(command -v "$n" 2> /dev/null) && [ -x "$p" ] && echo "$n"
-    done; true')"
+    done; echo end')"
   # Verify openbox menu contains no terminal emulators (MetaTrader terminal64.exe is not a shell).
   check "T13: terminals in the menu" 0 \
     "$(docker exec "$run-main" sh -c 'sed -n "s|.*<command>\([^ <]*\).*|\1|p" /config/.config/openbox/menu.xml |
@@ -1038,22 +1103,20 @@ if ready main; then
     "$(docker exec "$run-main" sh -c '[ -e /run/s6/container_environment/PASSWORD ] && echo yes || echo no')"
   check "T14: /config belongs to the desktop's user, 1000:1000 by default" "1000:1000" \
     "$(docker exec "$run-main" stat -c '%u:%g' /config)"
-  check_true "T2: a 401 asks for the login again" grep -qi '^www-authenticate: Basic realm="Login"' \
-    <<< "$(docker exec "$run-probe" curl -sk -D - -o /dev/null --max-time 5 "https://$t/")"
-  # S5: guessing is bounded. The container's own address makes the requests, so the probes'
-  # buckets stay full for the tests after.
-  limited="$(docker exec "$run-main" bash -c '
-    for _ in $(seq 60); do
-      curl -sk -o /dev/null -w "%{http_code}\n" --max-time 5 -u "$1:wrong" "https://$2/"
-    done | sort | uniq -c | awk "{ printf \"%s:%s \", \$2, \$1 }"' _ "$user" "$t")"
-  check_true "S5: 60 wrong passwords in a row get a few 401s, then 429" grep -q -E '^401:[0-9]+ 429:[0-9]+ $' <<< "$limited"
-  check "S5: the right password still logs in while guesses are limited" 200 \
-    "$(docker exec "$run-main" curl -sk -o /dev/null -w '%{http_code}' --max-time 5 -u "$user:$password" "https://$t/")"
-  check_true "S5: a guessed password's refusal has the security headers" grep -qx 'Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()' \
+  check "T2: a 401 asks for the login again, once" 1 \
+    "$(docker exec "$run-probe" curl -sk -D - -o /dev/null --max-time 5 "https://$t/" | grep -c -i '^www-authenticate: Basic realm="Login"')"
+  # Brute-force protection belongs to the proxy (docs/access.md): the container only
+  # refuses a wrong password, every time, with the same headers.
+  check "T2: wrong passwords are refused every time, not throttled" "401 401 401 " \
+    "$(for _ in 1 2 3; do printf '%s ' "$(docker exec "$run-main" curl -sk -o /dev/null -w '%{http_code}' --max-time 5 -u "$user:wrong" "https://$t/")"; done)"
+  # A wrong password is a 401 with the user name set, as docs/access.md describes.
+  check_true "T2: ...and each one is logged as a 401 with the user name and the forwarded address" \
+    logged_re main "^[0-9a-f.:]+ forwarded=\"-\" user=$user \\[[^]]+\\] \"GET / HTTP/1.1\" 401 "
+  check_true "T2: a wrong password's refusal has the security headers" grep -qx 'Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()' \
     <<< "$(docker exec "$run-main" curl -sk -D - -o /dev/null --max-time 5 -u "$user:wrong" "https://$t/" | tr -d '\r')"
   check "T14: password file owner and mode" "640 root:www-data" "$(docker exec "$run-main" stat -c '%a %U:%G' /etc/nginx/.htpasswd)"
   check "T14: password hash type" "$user:\$6\$" "$(docker exec "$run-main" cut -c1-$((${#user} + 4)) /etc/nginx/.htpasswd)"
-  check "S3: sharing, collaboration and printing are off, and locked so a browser can't turn them on" \
+  check "T19: sharing, collaboration and printing are off, and locked so a browser can't turn them on" \
     "SELKIES_ENABLE_COLLAB=false|locked SELKIES_ENABLE_SHARING=false|locked SELKIES_PRINTING_ENABLED=false|locked" \
     "$(selkies_env main '^SELKIES_(ENABLE_(SHARING|COLLAB)|PRINTING_ENABLED)=')"
   selkies_pid="$(docker exec "$run-main" pgrep -o -f 'selkies --addr')"
@@ -1115,8 +1178,24 @@ if ready main; then
     logged main "MetaTrader's journal: kept, every day of it, as MetaTrader leaves it."
   check "T23: MT_LOG_* unset: the upkeep service only sleeps" "sleep infinity" \
     "$(docker exec "$run-main" sh -c 'tr "\\0" " " < /proc/$(s6-svstat -p /run/service/svc-mt-journal)/cmdline' | sed 's/ $//')"
-  check "P1: svc-edge-oom runs on the desktop" up \
+  check "svc-edge-oom runs on the desktop" up \
     "$(docker exec "$run-main" s6-svstat /run/service/svc-edge-oom | cut -d' ' -f1)"
+  # The process limit, lowered on the running container to a few more than it uses: a refused
+  # fork or thread is counted in pids.events, and svc-edge-oom says so. Raised again at once.
+  pids_now="$(docker exec "$run-main" cat /sys/fs/cgroup/pids.current)"
+  docker update --pids-limit "$((pids_now + 8))" "$run-main" > /dev/null
+  docker exec -d -u abc "$run-main" bash -c 'for _ in $(seq 40); do sleep 987 & done; wait' > /dev/null 2>&1 || true
+  pids_said=no
+  for _ in $(seq 1 30); do
+    if logged main "[mt-edge-oom] The container reached its process limit (pids_limit)"; then
+      pids_said=yes
+      break
+    fi
+    sleep 1
+  done
+  docker update --pids-limit 4096 "$run-main" > /dev/null
+  docker exec "$run-main" pkill -f 'sleep 987' || true
+  check "svc-edge-oom says when the process limit is reached" yes "$pids_said"
   check "the first install is marked as under way" yes \
     "$(docker exec "$run-main" sh -c '[ -f /config/.wine/.installing ] && echo yes || echo no')"
   if (( failures > failures_before )); then
@@ -1144,7 +1223,7 @@ if ready main; then
     sleep 1
   done
   check "MT_PYTHON: Python's warning window stays above the others, and only it" 1 "$above"
-  # P2: that window's input has ended, so closing it (alt+F4 on the focused window) ends the
+  # That window's input has ended, so closing it (alt+F4 on the focused window) ends the
   # process: exit 0 instead of timeout's 124. Before the end of input it only hides.
   docker exec "$run-main" sh -c '
     for id in $(xdotool search --onlyvisible --classname "^mt-notice\$"); do
@@ -1159,7 +1238,7 @@ if ready main; then
     [[ "$notice_exit" != none ]] && break
     sleep 1
   done
-  check "P2: closing the notice window after its input ended quits it" 0 "$notice_exit"
+  check "closing the notice window after its input ended quits it" 0 "$notice_exit"
   # T24: the desktop user runs the EAs and owns /config. Root scripts and services mustn't follow
   # a link it plants there, or an EA could take root's files (here /opt/mt's) as its own.
   check "T24: init-selkies-config leaves the files links to were pointing at with root" \
@@ -1175,8 +1254,9 @@ if ready main; then
   rc=0
   # A file's own mode already keeps the desktop user from editing the template; a folder it owns
   # would let it delete the template and put its own there.
-  docker exec -u abc "$run-main" touch /defaults/probe > /dev/null 2>&1 || rc=$?
-  check_true "T24: the desktop user can't add to /defaults, so can't replace what's in it" test "$rc" -ne 0
+  out="$(docker exec -u abc "$run-main" touch /defaults/probe 2>&1)" || rc=$?
+  check "T24: the desktop user can't add to /defaults, so can't replace what's in it" \
+    "1 touch: cannot touch '/defaults/probe': Permission denied" "$rc $out"
   check "T24: PulseAudio runs from its own folder, which the desktop user owns" "abc yes" \
     "$(docker exec "$run-main" sh -c 'echo "$(stat -c %U "$PULSE_RUNTIME_PATH") $([ -S "$PULSE_RUNTIME_PATH/native" ] && echo yes || echo no)"')"
   # Links in the home folder, where the services chown: the desktop environment's own
@@ -1201,10 +1281,16 @@ if ready main; then
   # but can't write (0444): its touch check passes, and only root's rights could write it.
   docker exec "$run-main" sh -c '
     mv /config/log/mt/run-terminal.log /config/log/mt/run-terminal.log.keep
-    : > /config/stop-target && chmod 0444 /config/stop-target
+    : > /config/stop-target && chown abc:abc /config/stop-target && chmod 0444 /config/stop-target
     ln -s /config/stop-target /config/log/mt/run-terminal.log'
+  # Owned by the desktop user: its touch must succeed, or the old code would log to stdout too.
+  check "T24: (setup) the desktop user can touch the target but not write it" "yes no" \
+    "$(docker exec -u abc "$run-main" bash -c 'echo "$(touch /config/stop-target 2> /dev/null && echo yes || echo no) $({ : >> /config/stop-target; } 2> /dev/null && echo yes || echo no)"')"
   docker exec -d -u abc "$run-main" bash -c "${fake_mt/900/8}"
-  sleep 1
+  for _ in $(seq 1 50); do
+    docker exec "$run-main" pgrep -f '^C:.*terminal64\.exe' > /dev/null && break
+    sleep 0.2
+  done
   out="$(docker exec "$run-main" /opt/mt/stop-terminal.sh 2>&1 || true)"
   check "T24: stop-terminal.sh doesn't write through the log's link as root" 0 \
     "$(docker exec "$run-main" stat -c %s /config/stop-target)"
@@ -1404,6 +1490,13 @@ if ready proxies; then
     "$(code -u "$user:$password" -H 'X-Forwarded-For: 203.0.113.7' "https://$t/")"
   check "T4: an unlisted address" 403 "$(code --from probe2 -u "$user:$password" "https://$t/")"
   check_true "T4: the listed proxy's X-Forwarded-For is logged" logged proxies 'forwarded="203.0.113.7"'
+  # The probe stands for the proxy: what it sends after a client's own header is what a proxy
+  # appends, so the last entry is the real address and the first a client's spoof.
+  code -u "$user:wrong" -H 'X-Forwarded-For: 1.1.1.1, 203.0.113.9' "https://$t/" > /dev/null
+  check_true "T4: a spoofed prefix is logged as the whole list, the proxy's entry last" \
+    logged proxies 'forwarded="1.1.1.1, 203.0.113.9" user=trader '
+  check_true "T4: a request with no X-Forwarded-For is logged with an empty one" \
+    logged proxies 'forwarded="" user=- '
   check "T3: nothing on port 3000" 000 "$(code "http://$run-proxies:3000/")"
 fi
 docker rm -f -v "$run-proxies" > /dev/null

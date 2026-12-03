@@ -349,11 +349,13 @@ jobs:
             curl -fsS -H "Authorization: Bearer $bearer" -D headers -o page.json "$url"
             mapfile -t -O "${#existing[@]}" existing < <(jq -r '.tags // [] | .[]' page.json)
             next="$(tr -d '\r' < headers | sed -n -E 's/^[Ll]ink: *<([^>]*)>.*/\1/p')"
-            # Link is relative (/v2/...), or absolute when a registry says so.
+            # Link is relative (/v2/...), or an absolute ghcr.io URL. The next request carries a
+            # push-scoped token, so it never goes anywhere else.
             case "$next" in
               "") url= ;;
-              http*) url="$next" ;;
-              *) url="https://ghcr.io$next" ;;
+              https://ghcr.io/*) url="$next" ;;
+              /*) url="https://ghcr.io$next" ;;
+              *) echo "Unexpected Link header from ghcr.io: $next" >&2; exit 1 ;;
             esac
           done
           has() { printf '%s\n' "${existing[@]}" | grep -qx -- "$1"; }

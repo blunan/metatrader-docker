@@ -41,7 +41,7 @@ One container runs one trading account. For another, repeat the [quick start](qu
 
 - Each folder keeps its own `data`, `ea` and `secrets`, so each account has its own logins and desktop password.
 - Never point two containers at one `data` folder: two terminals on one Wine prefix corrupt it.
-- `mem_limit` applies to each container: size the server for all of them.
+- `mem_limit` and `pids_limit` apply to each container: size the server for all of them. MetaTrader with Python and WebView2 peaks at about 200 processes and threads at startup, and each Strategy Tester agent adds more, which is why `pids_limit` is 4096.
 
 ## The main settings
 
@@ -66,7 +66,7 @@ See [Access and reverse proxy](access.md) for network integration patterns.
 
 | Setting | Default | Description |
 |---|---|---|
-| `TRUSTED_PROXIES` | none | Allowed proxy IPs or CIDR blocks (e.g. `172.20.0.5`, `10.8.0.0/24`). All other traffic receives 403. Enables `X-Forwarded-For` logging. |
+| `TRUSTED_PROXIES` | none | Allowed proxy IPs or CIDR blocks (e.g. `172.20.0.5`, `10.8.0.0/24`). All other traffic receives 403. Enables `X-Forwarded-For` logging. List only reverse proxies that append the connecting address to the header, never a VPN or client range (see [Password guessing](access.md#password-guessing)). |
 | `SELKIES_ALLOWED_ORIGINS` | none | Comma-separated list of additional allowed WebSocket origins (e.g. `https://mt.example.com`). Wildcards (`*`) are refused. |
 | `SUBFOLDER` | `/` | Base URL path for reverse proxy sub-path routing (e.g. `/mt/`). |
 | `CUSTOM_HTTPS_PORT` | `3001` | Internal HTTPS port; primarily used with host networking. |

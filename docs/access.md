@@ -135,6 +135,22 @@ A reverse proxy provides custom domain routing, public TLS certificates, and cen
       - service: http_status:404
     ```
 
+## Password guessing
+
+The container checks the password on every request and refuses a wrong one with `401`, but it doesn't slow guessers down: limiting failed logins in the container would also lock out its real users behind a shared proxy. Protect the desktop with what is already in place, and add a limit where the client's real address is known:
+
+- **Strong password:** at least 12 characters, which the container enforces. A random password from a password manager is out of reach of guessing.
+- **Loopback only:** the [quick start](quick-start.md) publishes `127.0.0.1:3001`, so only your server (an SSH tunnel, a VPN or your proxy) reaches the login.
+- **A limit at the proxy:** use your reverse proxy's own login limiting or pre-authentication, where the client's real address is known (Cloudflare Access, Authelia, Authentik, or the rate limiting of Caddy, nginx or Traefik).
+
+The container logs each request to its standard output in this format, and a wrong password is a `401` with the user name set (`user=-` is a request without credentials, such as a browser's first request):
+
+```text
+172.18.0.5 forwarded="203.0.113.7" user=trader [02/Dec/2026:10:15:30 +0000] "GET / HTTP/1.1" 401 188 "Mozilla/5.0"
+```
+
+`forwarded` is the `X-Forwarded-For` header as the container received it, logged only for connections from [`TRUSTED_PROXIES`](settings.md#reverse-proxy-vpn-and-host-networking), and `-` otherwise. Anyone can send that header, so only its last entry, the one your proxy appended, is trustworthy: a client that sends `X-Forwarded-For: 1.1.1.1` shows up as `forwarded="1.1.1.1, <real address>"`. That holds only when every `TRUSTED_PROXIES` entry is a reverse proxy that appends the connecting address to the header (or replaces it). Don't list a VPN or client range there: its clients can set the whole header, and a client in such a range can forge the logged address. A trusted proxy that adds no header logs `forwarded=""`.
+
 ## Your own certificate
 
 The container serves `/config/ssl/cert.pem` and `cert.key`. If missing, it generates a self-signed certificate valid for `localhost`, `127.0.0.1`, and `::1` (825-day validity, renewed within 30 days of expiry).

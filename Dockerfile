@@ -204,14 +204,22 @@ test "$(grep -c -F 'mkdir -p ${FILE_MANAGER_PATH}' "$run")" -eq 0
 
 run=/etc/s6-overlay/s6-rc.d/init-adduser/run
 test "$(grep -c -x 'lsiown abc:abc /defaults' "$run")" -eq 1
-sed -i 's|^lsiown abc:abc /defaults$|mkdir -pm 0700 "${PULSE_RUNTIME_PATH}"\nlsiown abc:abc "${PULSE_RUNTIME_PATH}"|' "$run"
+sed -i 's|^lsiown abc:abc /defaults$|mkdir -pm 0700 /run/pulse-runtime\nlsiown abc:abc /run/pulse-runtime|' "$run"
 test "$(grep -c -F '/defaults' "$run")" -eq 0
-test "$(grep -c -x -F 'lsiown abc:abc "${PULSE_RUNTIME_PATH}"' "$run")" -eq 1
+test "$(grep -c -x -F 'lsiown abc:abc /run/pulse-runtime' "$run")" -eq 1
 
 run=/etc/s6-overlay/s6-rc.d/svc-selkies/run
 test "$(grep -c -x -F '  until [ -f /defaults/pid ]; do' "$run")" -eq 1
-sed -i 's|^  until \[ -f /defaults/pid \]; do$|  until [ -f "${PULSE_RUNTIME_PATH}/pid" ]; do|' "$run"
-test "$(grep -c -x -F '  until [ -f "${PULSE_RUNTIME_PATH}/pid" ]; do' "$run")" -eq 1
+sed -i 's|^  until \[ -f /defaults/pid \]; do$|  until [ -f /run/pulse-runtime/pid ]; do|' "$run"
+test "$(grep -c -x -F '  until [ -f /run/pulse-runtime/pid ]; do' "$run")" -eq 1
+
+# The server runs where root's scripts look for it, whatever PULSE_RUNTIME_PATH says: the setting
+# is the user's to change, and root's chown, mkdir and rm above take the path as written. The
+# clients (Wine, Selkies) still read the variable.
+run=/etc/s6-overlay/s6-rc.d/svc-pulseaudio/run
+test "$(grep -c -x 'exec s6-setuidgid abc \\' "$run")" -eq 1
+sed -i 's|^exec s6-setuidgid abc \\$|export PULSE_RUNTIME_PATH=/run/pulse-runtime\n&|' "$run"
+test "$(grep -c -x 'export PULSE_RUNTIME_PATH=/run/pulse-runtime' "$run")" -eq 1
 
 # svc-de and svc-xsettingsd are services: abc runs beside them and can swap a link in at any
 # moment. abc writes the files itself, so a link leads nowhere root's rights reach; chown -h
@@ -244,6 +252,9 @@ test "$(grep -c -E 'chown (-R )?(abc|root):abc ' "$run")" -eq 17
 sed -i -E 's/chown (-R )?(abc|root):abc /chown -h \1\2:abc /' "$run"
 test "$(grep -c -E 'chown (-R )?(abc|root):abc ' "$run")" -eq 0
 test "$(grep -c -E 'chown -h (-R )?(abc|root):abc ' "$run")" -eq 17
+# Any other chown without -h, or an lsiown (which follows links), is new upstream: patch it too.
+test "$(grep -c -E '(^|[^[:alnum:]_-])lsiown( |$)' "$run")" -eq 0
+test "$(grep -E '(^|[^[:alnum:]_-])chown( |$)' "$run" | grep -c -v -E 'chown -h ')" -eq 0
 cat > /tmp/mt-unlink <<'UNLINK'
 # Root works in the desktop user's home: drop any link there that leaves it.
 mt_unlink() {
@@ -276,9 +287,13 @@ sed -i '/^# default file copies first run$/r /tmp/mt-unlink' "$run"
 rm /tmp/mt-unlink
 test "$(grep -c -x -F 'mt_unlink() {' "$run")" -eq 1
 test "$(grep -c -x -F 'rm -f /defaults/pid /defaults/native /dev/shm/audio.lock' "$run")" -eq 1
-sed -i 's|^rm -f /defaults/pid /defaults/native /dev/shm/audio.lock$|rm -f "${PULSE_RUNTIME_PATH}/pid" "${PULSE_RUNTIME_PATH}/native" /dev/shm/audio.lock|' "$run"
+sed -i 's|^rm -f /defaults/pid /defaults/native /dev/shm/audio.lock$|rm -f /run/pulse-runtime/pid /run/pulse-runtime/native /dev/shm/audio.lock|' "$run"
 test "$(grep -c -F '/defaults/pid' "$run")" -eq 0
-test "$(grep -c -x -F 'rm -f "${PULSE_RUNTIME_PATH}/pid" "${PULSE_RUNTIME_PATH}/native" /dev/shm/audio.lock' "$run")" -eq 1
+test "$(grep -c -x -F 'rm -f /run/pulse-runtime/pid /run/pulse-runtime/native /dev/shm/audio.lock' "$run")" -eq 1
+# Root's scripts must not read the path from the environment.
+for script in init-adduser init-selkies-config svc-selkies; do
+  if grep -q -F 'PULSE_RUNTIME_PATH' "/etc/s6-overlay/s6-rc.d/$script/run"; then exit 1; fi
+done
 EOF
 
 COPY root/ /
