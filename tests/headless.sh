@@ -85,7 +85,8 @@ until_logged() {
 }
 
 # refused <description> <reason> [docker run options...]: the container stops at init-mt-access
-# with <reason> in its log.
+# with <reason> in its log. A full boot, for refusals the container itself decides (a mount, a
+# capability) and one setting's end-to-end halt; the others go through refused_in.
 refused() {
   local name="$run-refused" state reason
   docker run -d --name "$name" --network "$net" "${hardening[@]}" "${@:3}" "$image" > /dev/null
@@ -98,6 +99,20 @@ refused() {
     fail "$1: state '$state', reason '${reason:-none}'"
   fi
   docker rm -f -v "$name" > /dev/null 2>&1 || true
+}
+
+# refused_in <description> <reason> [-e VAR=value...]: runs init-mt-access in the long-lived
+# $run-exec container with that environment and expects it to exit 1 with <reason> in its REFUSED
+# line. It stands in for a boot when the refusal only reads environment variables.
+refused_in() {
+  local description="$1" out rc=0 reason
+  out="$(docker exec "${@:3}" "$run-exec" bash /etc/s6-overlay/s6-rc.d/init-mt-access/run 2>&1)" || rc=$?
+  reason="$(grep -F '[mt-access] REFUSED:' <<< "$out" || true)"
+  if [[ "$rc" == 1 ]] && grep -qF -- "$2" <<< "$reason"; then
+    pass "$description"
+  else
+    fail "$description: exit $rc, reason '${reason:-none}'"
+  fi
 }
 
 # What could take a connection in a network namespace: TCP sockets in LISTEN, UDP sockets without
@@ -181,13 +196,15 @@ check "H4: unhealthy, MetaTrader isn't running" "MetaTrader isn't running" \
   "$(docker exec "$run-main" /opt/mt/healthcheck.sh || true)"
 
 echo "H5: refusals"
+docker run -d --name "$run-exec" --network "$net" "${hardening[@]}" --entrypoint sleep "$image" infinity > /dev/null
 refused "H5: the Docker socket mounted" "Docker socket is mounted" -v "$tmp/docker.sock:/var/run/docker.sock:ro"
 refused "H5: SYS_ADMIN (privileged)" "CAP_SYS_ADMIN" --cap-add SYS_ADMIN
 refused "H5: MT_AI_AGENTS=true (its servers would listen)" "MT_AI_AGENTS=true. MetaTrader's AI-agent servers would listen" \
   -e MT_AI_AGENTS=true
-refused "H5: MT_HEALTH typo" "MT_HEALTH must be" -e MT_HEALTH=trade
-refused "H5: MT_LOG_DELETE_DAYS before compression" "MT_LOG_DELETE_DAYS must be more" \
+refused_in "H5: MT_HEALTH typo" "MT_HEALTH must be" -e MT_HEALTH=trade
+refused_in "H5: MT_LOG_DELETE_DAYS before compression" "MT_LOG_DELETE_DAYS must be more" \
   -e MT_LOG_COMPRESS_DAYS=30 -e MT_LOG_DELETE_DAYS=7
+docker rm -f -v "$run-exec" > /dev/null
 
 if [[ "$host_test" == yes ]]; then
   echo "H6: host networking adds no listener to this machine"

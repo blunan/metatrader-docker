@@ -126,6 +126,8 @@ ready() {
 }
 
 # refused <description> <reason> [docker run options...]: launches container expected to halt on validation.
+# A full boot, for refusals the container itself decides (a mount, a capability, the end-to-end
+# halt); refusals that only read environment variables go through refused_in.
 refusals=()
 refused() {
   local name="$run-refused-$((${#refusals[@]} / 3))"
@@ -149,6 +151,39 @@ refusals_checked() {
     docker rm -f -v "$name" > /dev/null 2>&1 || true
   done
   refusals=()
+}
+
+# refused_in <description> <reason> [--password <file> | --no-password] [-e VAR=value...]: runs
+# init-mt-access in the long-lived $run-exec container with that environment and expects it to
+# exit 1 with <reason> in its REFUSED line. It stands in for a boot: init-mt-access only reads
+# its environment here. Linuxserver's FILE__ step is what puts the password file's content in
+# the environment folder, so that's done by hand first (--no-password: it found no file).
+# FILE__PASSWORD defaults to the secret's path (only its being set is read); a later -e overrides it.
+refused_in() {
+  local description="$1" text="$2" pw_file="$tmp/password" write_pw=yes out rc=0 reason
+  shift 2
+  case "${1:-}" in
+    --password)
+      pw_file="$2"
+      shift 2
+      ;;
+    --no-password)
+      pw_file=/dev/null write_pw=no
+      shift
+      ;;
+  esac
+  out="$(docker exec -i -e FILE__PASSWORD=/run/secrets/password "$@" "$run-exec" sh -c '
+    env_dir=/run/s6/container_environment
+    rm -rf "$env_dir"
+    mkdir -p "$env_dir"
+    if [ "$1" = yes ]; then cat > "$env_dir/PASSWORD"; fi
+    exec bash /etc/s6-overlay/s6-rc.d/init-mt-access/run' _ "$write_pw" < "$pw_file" 2>&1)" || rc=$?
+  reason="$(grep -F '[mt-access] REFUSED:' <<< "$out" || true)"
+  if [[ "$rc" == 1 ]] && grep -qF -- "$text" <<< "$reason"; then
+    pass "$description"
+  else
+    fail "$description: exit $rc, reason '${reason:-none}'"
+  fi
 }
 
 # code [--from <probe>] <curl options and URL...>: returns HTTP status code (000 if unreachable).
@@ -346,41 +381,45 @@ for probe in probe probe2; do
 done
 
 echo "T1, T10, T22, T23: settings that must stop the container"
+# Full boots, in parallel: where the container is the input (no password, so s6 halts it end to
+# end; a mount; a capability). The settings after them only matter to init-mt-access, which runs
+# in one long-lived container (an own certificate and key, so it gets past their checks).
+docker run -d --name "$run-exec" --network "$net" "${hardening[@]}" "${own_cert[@]}" \
+  --entrypoint sleep "$image" infinity > /dev/null
 refused "T1: no password" "no password"
-refused "T1: 8 characters" "shorter than 12 characters" \
-  -v "$tmp/short:/run/secrets/password:ro" -e FILE__PASSWORD=/run/secrets/password
-refused "T1: unreadable password file" "can't be read" -e FILE__PASSWORD=/run/secrets/missing
-refused "T1: placeholder" "well-known placeholder" \
-  -v "$tmp/placeholder:/run/secrets/password:ro" -e FILE__PASSWORD=/run/secrets/password
-refused "T10: SELKIES_ALLOWED_ORIGINS=*" "includes '*'" "${with_password[@]}" -e 'SELKIES_ALLOWED_ORIGINS=*'
-refused "T10: TRUSTED_PROXIES=0.0.0.0/0" "covers every address" "${with_password[@]}" -e TRUSTED_PROXIES=0.0.0.0/0
-refused "T10: TRUSTED_PROXIES=::/0" "covers every address" "${with_password[@]}" -e TRUSTED_PROXIES=::/0
-refused "T10: TRUSTED_PROXIES that isn't an address" "isn't an IP address" "${with_password[@]}" -e TRUSTED_PROXIES=proxy.example
-refused "T10: DEV_MODE" "DEV_MODE is set" "${with_password[@]}" -e DEV_MODE=1
-refused "T10: PIXELFLUX_WAYLAND=true" "PIXELFLUX_WAYLAND=true" "${with_password[@]}" -e PIXELFLUX_WAYLAND=true
-refused "T10: SELKIES_MODE=webrtc" "WebRTC streaming" "${with_password[@]}" -e SELKIES_MODE=webrtc
-refused "T10: SELKIES_ENABLE_DUAL_MODE=true" "WebRTC streaming" "${with_password[@]}" -e SELKIES_ENABLE_DUAL_MODE=true
-refused "T10: SELKIES_COMPUTER_USE_BIND" "SELKIES_COMPUTER_USE_BIND" "${with_password[@]}" -e SELKIES_COMPUTER_USE_BIND=8090
-refused "T10: another SELKIES_UNIX_SOCKET" "SELKIES_UNIX_SOCKET must stay" "${with_password[@]}" -e SELKIES_UNIX_SOCKET=/tmp/other.sock
-refused "T10: SELKIES_ENABLE_BASIC_AUTH=true" "SELKIES_ENABLE_BASIC_AUTH=true" "${with_password[@]}" -e SELKIES_ENABLE_BASIC_AUTH=true
 refused "T10: the Docker socket mounted" "Docker socket is mounted" "${with_password[@]}" -v "$tmp/docker.sock:/var/run/docker.sock:ro"
 refused "T10: SYS_ADMIN (privileged)" "CAP_SYS_ADMIN" "${with_password[@]}" --cap-add SYS_ADMIN
 refused "T10: a certificate and a key that don't belong together" "don't belong together" "${with_password[@]}" \
   -v "$tmp/tls.crt:/config/ssl/cert.pem:ro" -v "$tmp/other.key:/config/ssl/cert.key:ro"
 refused "T10: a certificate without its key" "cert.pem and cert.key must both be there" "${with_password[@]}" \
   -v "$tmp/tls.crt:/config/ssl/cert.pem:ro"
-refused "T10: LISTEN_ADDRESS that isn't an address" "LISTEN_ADDRESS must be one IP address" "${with_password[@]}" -e LISTEN_ADDRESS=all
-refused "T10: SUBFOLDER without slashes" "SUBFOLDER must start and end with '/'" "${with_password[@]}" -e SUBFOLDER=mt
-refused "T10: SELKIES_FILE_TRANSFERS=off" "SELKIES_FILE_TRANSFERS must be" "${with_password[@]}" -e SELKIES_FILE_TRANSFERS=off
-refused "T10: SELKIES_FILE_TRANSFERS=none|locked" "SELKIES_FILE_TRANSFERS must be" "${with_password[@]}" -e 'SELKIES_FILE_TRANSFERS=none|locked'
-refused "T10: SELKIES_CLIPBOARD_ENABLED=off" "SELKIES_CLIPBOARD_ENABLED must be" "${with_password[@]}" -e SELKIES_CLIPBOARD_ENABLED=off
-refused "T22: MT_HEALTH=bogus" "MT_HEALTH must be running, connected or trading" "${with_password[@]}" -e MT_HEALTH=bogus
-refused "T23: MT_LOG_COMPRESS_DAYS=0" "MT_LOG_COMPRESS_DAYS must be a whole number of days" "${with_password[@]}" -e MT_LOG_COMPRESS_DAYS=0
-refused "T23: MT_LOG_DELETE_DAYS=forever" "MT_LOG_DELETE_DAYS must be a whole number of days" "${with_password[@]}" -e MT_LOG_DELETE_DAYS=forever
-refused "T23: MT_LOG_DELETE_DAYS=4000" "MT_LOG_DELETE_DAYS must be a whole number of days" "${with_password[@]}" -e MT_LOG_DELETE_DAYS=4000
-refused "T23: deletion no later than compression" "MT_LOG_DELETE_DAYS must be more than MT_LOG_COMPRESS_DAYS" "${with_password[@]}" \
+refused_in "T1: 8 characters" "shorter than 12 characters" --password "$tmp/short"
+refused_in "T1: unreadable password file" "can't be read" --no-password -e FILE__PASSWORD=/run/secrets/missing
+refused_in "T1: placeholder" "well-known placeholder" --password "$tmp/placeholder"
+refused_in "T10: SELKIES_ALLOWED_ORIGINS=*" "includes '*'" -e 'SELKIES_ALLOWED_ORIGINS=*'
+refused_in "T10: TRUSTED_PROXIES=0.0.0.0/0" "covers every address" -e TRUSTED_PROXIES=0.0.0.0/0
+refused_in "T10: TRUSTED_PROXIES=::/0" "covers every address" -e TRUSTED_PROXIES=::/0
+refused_in "T10: TRUSTED_PROXIES that isn't an address" "isn't an IP address" -e TRUSTED_PROXIES=proxy.example
+refused_in "T10: DEV_MODE" "DEV_MODE is set" -e DEV_MODE=1
+refused_in "T10: PIXELFLUX_WAYLAND=true" "PIXELFLUX_WAYLAND=true" -e PIXELFLUX_WAYLAND=true
+refused_in "T10: SELKIES_MODE=webrtc" "WebRTC streaming" -e SELKIES_MODE=webrtc
+refused_in "T10: SELKIES_ENABLE_DUAL_MODE=true" "WebRTC streaming" -e SELKIES_ENABLE_DUAL_MODE=true
+refused_in "T10: SELKIES_COMPUTER_USE_BIND" "SELKIES_COMPUTER_USE_BIND" -e SELKIES_COMPUTER_USE_BIND=8090
+refused_in "T10: another SELKIES_UNIX_SOCKET" "SELKIES_UNIX_SOCKET must stay" -e SELKIES_UNIX_SOCKET=/tmp/other.sock
+refused_in "T10: SELKIES_ENABLE_BASIC_AUTH=true" "SELKIES_ENABLE_BASIC_AUTH=true" -e SELKIES_ENABLE_BASIC_AUTH=true
+refused_in "T10: LISTEN_ADDRESS that isn't an address" "LISTEN_ADDRESS must be one IP address" -e LISTEN_ADDRESS=all
+refused_in "T10: SUBFOLDER without slashes" "SUBFOLDER must start and end with '/'" -e SUBFOLDER=mt
+refused_in "T10: SELKIES_FILE_TRANSFERS=off" "SELKIES_FILE_TRANSFERS must be" -e SELKIES_FILE_TRANSFERS=off
+refused_in "T10: SELKIES_FILE_TRANSFERS=none|locked" "SELKIES_FILE_TRANSFERS must be" -e 'SELKIES_FILE_TRANSFERS=none|locked'
+refused_in "T10: SELKIES_CLIPBOARD_ENABLED=off" "SELKIES_CLIPBOARD_ENABLED must be" -e SELKIES_CLIPBOARD_ENABLED=off
+refused_in "T22: MT_HEALTH=bogus" "MT_HEALTH must be running, connected or trading" -e MT_HEALTH=bogus
+refused_in "T23: MT_LOG_COMPRESS_DAYS=0" "MT_LOG_COMPRESS_DAYS must be a whole number of days" -e MT_LOG_COMPRESS_DAYS=0
+refused_in "T23: MT_LOG_DELETE_DAYS=forever" "MT_LOG_DELETE_DAYS must be a whole number of days" -e MT_LOG_DELETE_DAYS=forever
+refused_in "T23: MT_LOG_DELETE_DAYS=4000" "MT_LOG_DELETE_DAYS must be a whole number of days" -e MT_LOG_DELETE_DAYS=4000
+refused_in "T23: deletion no later than compression" "MT_LOG_DELETE_DAYS must be more than MT_LOG_COMPRESS_DAYS" \
   -e MT_LOG_COMPRESS_DAYS=30 -e MT_LOG_DELETE_DAYS=30
 refusals_checked
+docker rm -f -v "$run-exec" > /dev/null
 
 echo "The installers' signature check"
 # An unsigned file must be refused before any network download.
