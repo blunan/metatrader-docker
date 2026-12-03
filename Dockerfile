@@ -8,7 +8,7 @@
 ARG STRIP_WINE_DEBUG=true
 # Pinned WineHQ staging release; updated via Renovate.
 # renovate: datasource=deb depName=winehq-staging
-ARG WINE_VERSION=11.22~trixie-1
+ARG WINE_VERSION=11.23~trixie-1
 
 # osslsigncode, built from its signed source. It parses each downloaded installer before
 # trusting it, and Debian trixie's 2.9 has memory-safety bugs in that code, fixed in 2.12 and
