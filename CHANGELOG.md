@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.1](https://github.com/blunan/metatrader-docker/compare/v2.3.0...v2.3.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* harden container privilege boundaries, Selkies locks and installer checks ([#81](https://github.com/blunan/metatrader-docker/issues/81)) ([a88e91b](https://github.com/blunan/metatrader-docker/commit/a88e91b7187d37ef4ad948d4ad2633746a60bf12))
+
 ## [2.3.0](https://github.com/blunan/metatrader-docker/compare/v2.2.0...v2.3.0) (2026-12-01)
 
 
