@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.3.2](https://github.com/blunan/metatrader-docker/compare/v2.3.1...v2.3.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **deps:** update dependency numpy to v2.5.5 ([#84](https://github.com/blunan/metatrader-docker/issues/84)) ([82bd935](https://github.com/blunan/metatrader-docker/commit/82bd935a90a29b254dc5a801ccff5b41c3b5e6ae))
+* **deps:** update dependency winehq-staging to v11.23~trixie-1 ([#86](https://github.com/blunan/metatrader-docker/issues/86)) ([2c99823](https://github.com/blunan/metatrader-docker/commit/2c998233f686bad769f95150f018768ea8359585))
+* **deps:** update ghcr.io/linuxserver/baseimage-selkies:debiantrixie docker digest to fd79232 ([#83](https://github.com/blunan/metatrader-docker/issues/83)) ([07ad9f5](https://github.com/blunan/metatrader-docker/commit/07ad9f51451ce1338b9439560ad41038d7ae6c50))
+
 ## [2.3.1](https://github.com/blunan/metatrader-docker/compare/v2.3.0...v2.3.1) (2026-12-03)
 
 
