@@ -1,10 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Renovate configuration for base image digests, Wine, Windows Python, workflow actions, and tooling. Groups updates on the first Thursday of the month and labels base image, Wine and Python PRs manual-test, which runs the canary on them.",
+  "description": "Renovate configuration for base image digests, Wine, Windows Python, workflow actions, and tooling. Groups updates on the first Thursday of the month and labels base image, Wine and Python PRs manual-test, which runs the canary on them. PRs rebase only on conflicts (rebaseWhen), so update a PR's branch before merging it; one merge then doesn't rebuild every open PR.",
   "extends": [
     "config:recommended",
     ":configMigration"
   ],
+  "rebaseWhen": "conflicted",
   "timezone": "America/Mexico_City",
   "schedule": ["* 0-5 1-7 * 4"],
   "minimumReleaseAge": "14 days",
