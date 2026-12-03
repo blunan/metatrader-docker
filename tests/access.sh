@@ -277,11 +277,31 @@ dump_log() {
   docker exec "$run-$1" cat /config/log/mt/run-terminal.log 2>&1 | sed 's/^/    /' || true
 }
 
-# host_ss <ss options>: runs ss in the namespace host-network containers share: the host's
-# own on Linux, the VM's on Docker Desktop. Works without ss on the host (macOS has none).
-host_ss() {
-  docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges:true \
-    --entrypoint ss "$image" "$@"
+# listen_script: what could take a connection in a network namespace: TCP sockets in LISTEN, UDP
+# sockets without a peer, and every bound abstract Unix socket (an @ name, which host networking
+# shares with the host): listening streams, but also datagram sockets, which take messages without
+# listening. A name is listed once: the sockets a listener accepts carry its name. A stream socket
+# that's connected without listening is left out, as that's the client's end. Read from /proc, so
+# it works without ss. It runs in a container's shell, so it's single-quoted here.
+# shellcheck disable=SC2016
+listen_script='
+  for f in tcp tcp6; do awk -v f="$f" "NR > 1 && \$4 == \"0A\" { print f, \$2 }" /proc/net/$f; done
+  for f in udp udp6; do awk -v f="$f" "NR > 1 && \$3 ~ /^0+:0000$/ { print f, \$2 }" /proc/net/$f; done
+  awk "NR > 1 && \$8 ~ /^@/ && (\$4 == \"00010000\" || \$5 != \"0001\" || \$6 == \"01\") { print \"unix\", \$8 }" /proc/net/unix'
+
+# host_listeners: the listeners in the namespace host-network containers share: the host's own on
+# Linux, the VM's on Docker Desktop. Sorted, one per line, as "tcp|tcp6|udp|udp6 <hex ip:port>" or
+# "unix @<name>".
+host_listeners() {
+  local found
+  found="$(docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges:true \
+    --entrypoint sh "$image" -c "$listen_script")" || return 1
+  sort -u <<< "$found"
+}
+
+# one_line <lines on stdin>: joins them with spaces.
+one_line() {
+  tr '\n' ' ' | sed 's/ $//'
 }
 
 # listeners <name>: returns listening TCP/UDP sockets (hex IP:port), excluding Docker DNS (127.0.0.11).
@@ -1192,10 +1212,17 @@ if ready main; then
   check "svc-edge-oom runs on the desktop" up \
     "$(docker exec "$run-main" s6-svstat /run/service/svc-edge-oom | cut -d' ' -f1)"
   # The process limit, lowered on the running container to a few more than it uses: a refused
-  # fork or thread is counted in pids.events, and svc-edge-oom says so. Raised again at once.
+  # fork or thread is counted in pids.events, and svc-edge-oom says so. While the limit is full,
+  # svc-edge-oom's own forks can be refused too, so the limit is raised and the hog stopped before
+  # waiting for the message: the count stays, and the service reports it once it can fork again.
   pids_now="$(docker exec "$run-main" cat /sys/fs/cgroup/pids.current)"
   docker update --pids-limit "$((pids_now + 8))" "$run-main" > /dev/null
   docker exec -d -u abc "$run-main" bash -c 'for _ in $(seq 40); do sleep 987 & done; wait' > /dev/null 2>&1 || true
+  sleep 2
+  docker update --pids-limit 4096 "$run-main" > /dev/null
+  docker exec "$run-main" pkill -f 'sleep 987' || true
+  check "svc-edge-oom: the lowered limit refused a fork" yes \
+    "$(docker exec "$run-main" sh -c 'grep -q -E "^max [1-9]" /sys/fs/cgroup/pids.events && echo yes || echo no')"
   pids_said=no
   for _ in $(seq 1 30); do
     if logged main "[mt-edge-oom] The container reached its process limit (pids_limit)"; then
@@ -1204,8 +1231,6 @@ if ready main; then
     fi
     sleep 1
   done
-  docker update --pids-limit 4096 "$run-main" > /dev/null
-  docker exec "$run-main" pkill -f 'sleep 987' || true
   check "svc-edge-oom says when the process limit is reached" yes "$pids_said"
   check "the first install is marked as under way" yes \
     "$(docker exec "$run-main" sh -c '[ -f /config/.wine/.installing ] && echo yes || echo no')"
@@ -1699,21 +1724,43 @@ docker rm -f -v "$run-seccomp" > /dev/null
 
 if [[ "$host_test" == yes ]]; then
   echo "Host networking (T15), on this machine's 127.0.0.1:3911"
-  before="$(host_ss -Hltnu | awk '{ print $1, $5 }' | sort)"
-  abstract_before="$(host_ss -Hxl | grep -c '@/tmp/.X11-unix' || true)"
+  # The proxy on 127.0.0.1:9 (discard) refuses, so the first download (WebView2's, on the desktop
+  # image) fails at once instead of reaching the internet. Wine's services then start (a Wine
+  # program starts them, as MetaTrader would), so their abstract sockets are in the diff.
+  before="$(host_listeners)"
   docker run -d --name "$run-host" --network host "${hardening[@]}" "${with_password[@]}" \
-    -e CUSTOM_HTTPS_PORT=3911 "$image" > /dev/null
-  if ready host; then
-    after="$(host_ss -Hltnu | awk '{ print $1, $5 }' | sort)"
-    abstract_after="$(host_ss -Hxl | grep -c '@/tmp/.X11-unix' || true)"
-    check "T15: the only new listener on this machine" "tcp 127.0.0.1:3911" \
-      "$(comm -13 <(echo "$before") <(echo "$after") | tr '\n' ' ' | sed 's/ $//')"
-    check "T15: no new abstract X socket" "$abstract_before" "$abstract_after"
+    -e CUSTOM_HTTPS_PORT=3911 -e https_proxy=http://127.0.0.1:9 "$image" > /dev/null
+  if ! ready host; then
+    : # ready recorded the failure
+  elif ! until_logged host "the WebView2 download failed"; then
+    fail "T15: no download attempt within 2 minutes"
+  else
+    docker exec -d -u abc "$run-host" wine notepad
+    wine_services=no
+    for _ in $(seq 1 60); do
+      if docker exec "$run-host" pgrep -f 'rpcss\.exe' > /dev/null; then
+        wine_services=yes
+        break
+      fi
+      sleep 1
+    done
+    check "T15: Wine's services run" yes "$wine_services"
+    after="$(host_listeners)"
     check_true "T15: the log warns about host networking" logged host "host networking: only nginx listens"
     check "T15: login on 127.0.0.1:3911" 401 \
       "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 https://127.0.0.1:3911/ || true)"
+    docker rm -f -v "$run-host" > /dev/null
+    # What the container added is gone with it. A listener that's new but stays (another
+    # container published a port meanwhile, a host service started) isn't the container's, so it's
+    # left out: on a busy host it would fail the test at random.
+    final="$(host_listeners)"
+    added="$(comm -13 <(echo "$before") <(echo "$after") | comm -23 - <(echo "$final"))"
+    check "T15: the only new listener on this machine (TCP, UDP)" "tcp 0100007F:0F47" \
+      "$({ grep -E '^(tcp|udp)6? ' <<< "$added" || true; } | one_line)"
+    check "T15: no new abstract Unix socket" "" \
+      "$({ grep '^unix ' <<< "$added" || true; } | one_line)"
   fi
-  docker rm -f -v "$run-host" > /dev/null
+  docker rm -f -v "$run-host" > /dev/null 2>&1 || true
 fi
 
 echo
