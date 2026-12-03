@@ -232,7 +232,7 @@ ws() {
     -H "Origin: $3" "https://$1$2"
 }
 
-# security_headers <curl options and URL...>: asserts presence of all four security headers.
+# security_headers <curl options and URL...>: asserts presence of all five security headers.
 # Framing is restricted to self (required by embedded file panel).
 security_headers() {
   local headers
@@ -240,7 +240,8 @@ security_headers() {
   grep -qx "Content-Security-Policy: frame-ancestors 'self'" <<< "$headers" &&
     grep -qx 'X-Frame-Options: SAMEORIGIN' <<< "$headers" &&
     grep -qx 'X-Content-Type-Options: nosniff' <<< "$headers" &&
-    grep -qx 'Referrer-Policy: no-referrer' <<< "$headers"
+    grep -qx 'Referrer-Policy: no-referrer' <<< "$headers" &&
+    grep -qx 'Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()' <<< "$headers"
 }
 
 # logged <name> <text>: checks container logs for expected text.
@@ -470,7 +471,9 @@ docker exec "$run-probe" /opt/mt/verify-signature.sh pip /etc/hostname > /dev/nu
 check "Signature check: an unknown kind is a usage error" 2 "$rc"
 # Signer organisation is validated from certificate Subject organizationName, not CN text.
 # A test CA signs a binary as MetaQuotes Ltd and as Spoof Ltd (with CN containing MetaQuotes).
-# Works offline as test certificates omit CRL distribution points.
+# Works offline as test certificates omit CRL distribution points, and a TSA on the container's
+# loopback (signed by the test CA) timestamps the signatures: real installers all carry one, and
+# the check refuses a signature without.
 out="$(docker run --rm --network none --memory 256m --cap-drop ALL --security-opt no-new-privileges:true \
   --entrypoint bash "$image" -c '
     set -euo pipefail
@@ -481,12 +484,50 @@ out="$(docker run --rm --network none --memory 256m --cap-drop ALL --security-op
       -keyout ca.key -out ca.pem 2> /dev/null
     cat ca.pem >> /etc/ssl/certs/ca-certificates.crt
     printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n" > leaf.ext
-    for signer in "real:/O=MetaQuotes Ltd/CN=MetaQuotes Ltd" "spoofed:/O=Spoof Ltd/CN=Spoof\/O=MetaQuotes Ltd"; do
+    printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,timeStamping\n" > tsa.ext
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=mt-access test TSA" -keyout tsa.key -out tsa.csr 2> /dev/null
+    openssl x509 -req -in tsa.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 \
+      -extfile tsa.ext -out tsa.pem 2> /dev/null
+    echo 01 > tsa.serial
+    cat > ts.cnf <<CONF
+[tsa]
+default_tsa = tsa_config
+[tsa_config]
+serial = $PWD/tsa.serial
+signer_cert = $PWD/tsa.pem
+signer_key = $PWD/tsa.key
+signer_digest = sha256
+certs = $PWD/ca.pem
+default_policy = 1.2.3.4
+digests = sha256, sha384, sha512
+CONF
+    cat > tsa.py <<PY
+import http.server, subprocess
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        with open("q.tsq", "wb") as f:
+            f.write(self.rfile.read(int(self.headers["Content-Length"])))
+        subprocess.run(["openssl", "ts", "-reply", "-config", "ts.cnf", "-section", "tsa_config",
+                        "-queryfile", "q.tsq", "-out", "r.tsr"], capture_output=True)
+        with open("r.tsr", "rb") as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/timestamp-reply")
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args): pass
+http.server.HTTPServer(("127.0.0.1", 8318), Handler).serve_forever()
+PY
+    python3 -I tsa.py &
+    sleep 1
+    for signer in "real:/O=MetaQuotes Ltd/CN=MetaQuotes Ltd" "spoofed:/O=Spoof Ltd/CN=Spoof\/O=MetaQuotes Ltd" "untimed:/O=MetaQuotes Ltd/CN=MetaQuotes Ltd"; do
       name="${signer%%:*}"
       openssl req -newkey rsa:2048 -nodes -subj "${signer#*:}" -keyout "$name.key" -out "$name.csr" 2> /dev/null
       openssl x509 -req -in "$name.csr" -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 \
         -extfile leaf.ext -out "$name.pem" 2> /dev/null
-      osslsigncode sign -certs "$name.pem" -key "$name.key" -h sha256 -in "$exe" -out "$name.exe" > /dev/null
+      ts=(-ts http://127.0.0.1:8318)
+      [[ "$name" == untimed ]] && ts=()
+      osslsigncode sign -certs "$name.pem" -key "$name.key" -h sha256 "${ts[@]}" -in "$exe" -out "$name.exe" > /dev/null 2>&1
       rc=0
       /opt/mt/verify-signature.sh metaquotes "$name.exe" || rc=$?
       echo "$name exit $rc"
@@ -495,6 +536,9 @@ check_true "Signature check: a test CA's MetaQuotes Ltd passes, offline" grep -q
 check_true "Signature check: \"Spoof/O=MetaQuotes Ltd\" as the common name is refused" grep -qx "spoofed exit 1" <<< "$out"
 check_true "Signature check: ...because the signer's organisation is Spoof Ltd" grep -qF \
   "REFUSED: spoofed.exe has a valid signature, but not from MetaQuotes Ltd" <<< "$out"
+check_true "Signature check: a valid signature without a timestamp is refused" grep -qx "untimed exit 1" <<< "$out"
+check_true "Signature check: ...because it has no trusted timestamp" grep -qF \
+  "REFUSED: untimed.exe has a valid signature, but no trusted timestamp." <<< "$out"
 
 echo "Defaults (T2, T3, T5-T8, T13, T14, T16, T17, T19-T24)"
 # T24: the desktop user's home holds links to root's files from an earlier run, as an EA could
@@ -511,8 +555,8 @@ if ready main; then
   check "T2: no login" 401 "$(code "https://$t/")"
   check "T2: login" 200 "$(code -u "$user:$password" "https://$t/")"
   check "T2: wrong password" 401 "$(code -u "$user:${password}x" "https://$t/")"
-  check_true "T2: the four headers on a 401" security_headers "https://$t/"
-  check_true "T2: the four headers on a 200" security_headers -u "$user:$password" "https://$t/"
+  check_true "T2: the five headers on a 401" security_headers "https://$t/"
+  check_true "T2: the five headers on a 200" security_headers -u "$user:$password" "https://$t/"
   check_true "T2: a password file ending in a line break works, and the log says so" logged main "ends in a line break"
   check "T3: nothing on port 3000" 000 "$(code "http://$run-main:3000/")"
   check "T4: without TRUSTED_PROXIES, a second address also gets the login" 401 "$(code --from probe2 "https://$t/")"
@@ -554,6 +598,19 @@ if ready main; then
     "$(docker exec "$run-main" sh -c '[ -e /run/s6/container_environment/PASSWORD ] && echo yes || echo no')"
   check "T14: /config belongs to the desktop's user, 1000:1000 by default" "1000:1000" \
     "$(docker exec "$run-main" stat -c '%u:%g' /config)"
+  check_true "T2: a 401 asks for the login again" grep -qi '^www-authenticate: Basic realm="Login"' \
+    <<< "$(docker exec "$run-probe" curl -sk -D - -o /dev/null --max-time 5 "https://$t/")"
+  # S5: guessing is bounded. The container's own address makes the requests, so the probes'
+  # buckets stay full for the tests after.
+  limited="$(docker exec "$run-main" bash -c '
+    for _ in $(seq 60); do
+      curl -sk -o /dev/null -w "%{http_code}\n" --max-time 5 -u "$1:wrong" "https://$2/"
+    done | sort | uniq -c | awk "{ printf \"%s:%s \", \$2, \$1 }"' _ "$user" "$t")"
+  check_true "S5: 60 wrong passwords in a row get a few 401s, then 429" grep -q -E '^401:[0-9]+ 429:[0-9]+ $' <<< "$limited"
+  check "S5: the right password still logs in while guesses are limited" 200 \
+    "$(docker exec "$run-main" curl -sk -o /dev/null -w '%{http_code}' --max-time 5 -u "$user:$password" "https://$t/")"
+  check_true "S5: a guessed password's refusal has the security headers" grep -qx 'Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()' \
+    <<< "$(docker exec "$run-main" curl -sk -D - -o /dev/null --max-time 5 -u "$user:wrong" "https://$t/" | tr -d '\r')"
   check "T14: password file owner and mode" "640 root:www-data" "$(docker exec "$run-main" stat -c '%a %U:%G' /etc/nginx/.htpasswd)"
   check "T14: password hash type" "$user:\$6\$" "$(docker exec "$run-main" cut -c1-$((${#user} + 4)) /etc/nginx/.htpasswd)"
   check "S3: sharing, collaboration and printing are off, and locked so a browser can't turn them on" \
@@ -907,7 +964,7 @@ if ready proxies; then
   check "T4: the listed proxy with a login" 200 \
     "$(code -u "$user:$password" -H 'X-Forwarded-For: 203.0.113.7' "https://$t/")"
   check "T4: an unlisted address" 403 "$(code --from probe2 -u "$user:$password" "https://$t/")"
-  check_true "T4: the listed proxy's X-Forwarded-For is logged" logged proxies "forwarded=203.0.113.7"
+  check_true "T4: the listed proxy's X-Forwarded-For is logged" logged proxies 'forwarded="203.0.113.7"'
   check "T3: nothing on port 3000" 000 "$(code "http://$run-proxies:3000/")"
 fi
 docker rm -f -v "$run-proxies" > /dev/null

@@ -410,6 +410,7 @@ if [[ "$image" == desktop ]]; then
   # 7. Render nginx site and healthcheck endpoints.
   mkdir -p "$conf_dir"
   printf 'ok\n' > "$conf_dir/healthz"
+  printf 'Unauthorized\n' > "$conf_dir/unauthorized"
   : > "$conf_dir/allow.conf"
   : > "$conf_dir/trusted-proxies.geo"
   for net in "${trusted[@]}"; do
@@ -424,8 +425,15 @@ if [[ "$image" == desktop ]]; then
   else
     printf 'location / {\n  return 404;\n}\n' > "$conf_dir/outside-subfolder.conf"
   fi
+  # The Permissions-Policy header blocks the microphone and webcam unless their settings are on.
+  camera='()'
+  microphone='()'
+  if selkies_true "${SELKIES_WEBCAM_ENABLED:-}"; then camera='(self)'; fi
+  if selkies_true "${SELKIES_MICROPHONE_ENABLED:-}"; then microphone='(self)'; fi
   sed \
     -e "s|MT_LISTEN|$listen|g" \
+    -e "s|MT_CAMERA|$camera|g" \
+    -e "s|MT_MICROPHONE|$microphone|g" \
     -e "s|MT_CERT|$cert|g" \
     -e "s|MT_KEY|$key|g" \
     -e "s|MT_SUBFOLDER|$subfolder|g" \
