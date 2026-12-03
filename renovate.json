@@ -17,8 +17,8 @@
   "ignoreDeps": ["ghcr.io/blunan/metatrader-docker"],
   "packageRules": [
     {
-      "description": "Base image digest updates from GHCR; gated by review, CI and the canary.",
-      "matchDatasources": ["docker"],
+      "description": "The Dockerfile's base image digest updates; gated by review, CI and the canary. Dockerfile only: the workflows' docker:// actions (actionlint) are Docker images too, and don't need the canary.",
+      "matchManagers": ["dockerfile"],
       "addLabels": ["docker", "manual-test"],
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
@@ -62,7 +62,7 @@
       "groupName": "Windows Python",
       "addLabels": ["manual-test", "windows-python"],
       "prBodyNotes": [
-        "The canary doesn't install Python; verify locally before merging: start with tests/compose.dev.yaml and MT_PYTHON=true on an existing dev/data directory, check signature verification and healthcheck, and run tests/python.sh."
+        "The canary installs Python and checks its signature, but can't log in; verify locally before merging: start with tests/compose.dev.yaml and MT_PYTHON=true on an existing dev/data directory, check the health check, and run tests/python.sh for Python's connection to MetaTrader."
       ]
     },
     {
@@ -71,7 +71,7 @@
       "groupName": "Windows Python",
       "addLabels": ["manual-test", "windows-python"],
       "prBodyNotes": [
-        "The canary doesn't install Python packages; verify locally before merging: test with tests/compose.dev.yaml and MT_PYTHON=true, confirm step 4 installation in logs, and run tests/python.sh."
+        "The canary installs the packages (step 4 in the logs) but can't log in; verify locally before merging: test with tests/compose.dev.yaml and MT_PYTHON=true, and run tests/python.sh for Python's connection to MetaTrader."
       ]
     },
     {

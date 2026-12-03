@@ -19,7 +19,7 @@ Only the newest image gets fixes: `latest`, and the newest month and build tags 
 
 In scope, everything this repository builds and recommends:
 
-- the images, the `Dockerfile` and everything under `build/`, `root/` and `root-desktop/` (access checks, nginx configuration, installer signature checks, start and stop);
+- the images, the `Dockerfile` and everything under `build/`, `root/`, `root-desktop/` and `root-headless/` (access checks, nginx configuration, installer signature checks, start and stop);
 - the GitHub Actions workflows that build, sign and publish the images;
 - configurations the documentation recommends.
 

@@ -30,17 +30,17 @@
 - `root-desktop/`: files for the Selkies desktop, copied over `root/`.
   - `defaults/`: desktop autostart, menu, and the nginx site template.
   - `etc/mt/image`: `desktop`, which the shared scripts read to tell the images apart.
-  - `etc/s6-overlay/s6-rc.d/`: `init-mt-cert`, and the desktop's dependencies for `init-mt-access`, `init-nginx` and `mt-stop`.
+  - `etc/s6-overlay/s6-rc.d/`: `init-mt-cert`, `svc-edge-oom` (WebView2 exists only here), and the desktop's dependencies for `init-mt-access`, `init-nginx` and `mt-stop`.
   - `opt/mt/notice.py`: the install-progress window.
 - `root-headless/`: files for the headless image, copied over `root/`.
   - `etc/mt/image`: `headless`.
   - `etc/asound.conf`: a null sound device, since there's no audio server.
   - `etc/s6-overlay/s6-rc.d/`: `svc-xvfb` (the X display, no listeners) and `svc-mt` (MetaTrader, restarted by s6), and the headless dependencies for `init-mt-access` and `mt-stop`.
 - `tests/`
-  - `access.sh`: access and security integration tests, the trading status (T22) and the journal's upkeep (T23).
+  - `access.sh`: access and security integration tests (authentication, TLS, origins, headers, network exposure, refusals and warnings, the installers' signature checks offline, links under `/config`), the trading status (T22) and the journal's upkeep (T23).
   - `headless.sh`: the headless image's tests: nothing listens, the refusals, the warnings for desktop settings, the startup summary and the health check.
   - `python.sh`: Python integration tests.
-  - `canary.sh`: installs and starts MetaTrader in a fresh container, then the headless image on that `/config` (needs internet).
+  - `canary.sh`: installs and starts MetaTrader with Python in a fresh container under compose's process limit, checks that only HTTPS listens, then runs the headless image on that `/config` (needs internet).
   - `compose.dev.yaml`: overlay for a development container (project `mt-dev`, port 3201).
 - `docs/`, `overrides/`, `mkdocs.yml`: documentation site (Material for MkDocs); `overrides/` adds its search and link-preview metadata.
 - `.github/workflows/`: `image.yml` (image CI), `canary.yml` (weekly MetaTrader install), `docs.yml` (documentation), `release.yml` (release-please), `hub-readme.yml` (README.md as the Docker Hub overview).
@@ -89,10 +89,11 @@ tests/python.sh
 docker compose -f compose.yaml -f tests/compose.dev.yaml down   # data stays in ./dev/
 ```
 
-The canary installs and starts MetaTrader in a fresh container, as a first-time user would: signature checks, health, 5 minutes without a restart (the debugger error ends MetaTrader), a screenshot, and a clean restart. It needs internet access and takes about 15 minutes; it can't log in, so it doesn't cover trading. `CANARY_OUT` keeps the log and screenshot:
+The canary installs and starts MetaTrader in a fresh container, as a first-time user would: the three installer signatures (it sets `MT_PYTHON=true`, so Python and its packages install too), health, 5 minutes without a restart (the debugger error ends MetaTrader), a screenshot, that only HTTPS on 3001 listens (also while WebView2 runs), and a clean restart; it reports the container's process and memory peaks and fails if the process limit refused anything. Give it the headless image as a second argument to then run that on the same `/config`. It needs internet access and takes about 10 minutes (about 6 more with the headless image); it can't log in, so it doesn't cover trading or Python's connection to MetaTrader (`tests/python.sh` does). `CANARY_OUT` keeps the log and screenshot:
 
 ```sh
 CANARY_OUT=./canary-out tests/canary.sh
+CANARY_OUT=./canary-out tests/canary.sh metatrader-docker:dev metatrader-docker:dev-headless
 ```
 
 ShellCheck on all tracked shell scripts:
@@ -182,8 +183,7 @@ Preserve the existing security posture:
 - `no-new-privileges:true`.
 - Drop all Linux capabilities by default; add only explicitly required capabilities.
 - Never use privileged containers, mount the Docker socket, or add `SYS_ADMIN`.
-- Do not restore terminal or sudo access.
-- Keep Selkies command execution disabled.
+- Keep terminal, sudo and Selkies command execution off by default. Turning them back on (`HARDEN_DESKTOP=false`, `SELKIES_COMMAND_ENABLED=true`) is the user's opt-out: the container warns, never refuses.
 - Do not enable microphone, webcam, or unnecessary desktop functionality.
 - Never add `init: true` to Compose: the image relies on s6-overlay as PID 1.
 

@@ -100,7 +100,7 @@ class Notice(Gtk.Window):
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
         self.set_resizable(False)
         self.set_position(Gtk.WindowPosition.CENTER)
-        self.connect("delete-event", lambda *_: self.hide() or True)
+        self.connect("delete-event", self.on_delete)
         # Re-centre on window frame resize or display resolution change.
         self.centred = None
         self.connect("configure-event", self.on_configure)
@@ -130,8 +130,9 @@ class Notice(Gtk.Window):
         self.deadline = None
         self.parent = os.getppid()
         self.input = b""
+        self.eof = False
+        self.pulsing = False
         GLib.io_add_watch(0, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP, self.read)
-        GLib.timeout_add(100, self.pulse)
         GLib.timeout_add_seconds(1, self.tick)
 
     @staticmethod
@@ -148,7 +149,9 @@ class Notice(Gtk.Window):
     def read(self, fd, _condition):
         data = os.read(fd, 4096)
         if not data:
-            # End of input stream: keep last status visible.
+            # End of input stream: keep last status visible. Nothing can update the window
+            # after this, so closing it ends the process.
+            self.eof = True
             return False
         self.input += data
         while b"\n" in self.input:
@@ -189,6 +192,10 @@ class Notice(Gtk.Window):
         self.heading.set_text(heading)
         self.icon.set_visible(icon)
         self.bar.set_visible(bar)
+        # The 100 ms timer only runs while the bar shows.
+        if bar and not self.pulsing:
+            self.pulsing = True
+            GLib.timeout_add(100, self.pulse)
         for label, text in ((self.detail, detail), (self.note, note)):
             label.set_text(text or "")
             label.set_visible(bool(text))
@@ -223,8 +230,17 @@ class Notice(Gtk.Window):
         self.move(area.x + (area.width - frame.width) // 2, area.y + (area.height - frame.height) // 2)
 
     def pulse(self):
-        if self.bar.get_visible():
-            self.bar.pulse()
+        if not self.bar.get_visible():
+            self.pulsing = False
+            return False
+        self.bar.pulse()
+        return True
+
+    def on_delete(self, *_):
+        if self.eof:
+            Gtk.main_quit()
+        else:
+            self.hide()
         return True
 
     def tick(self):

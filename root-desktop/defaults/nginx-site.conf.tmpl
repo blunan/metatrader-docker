@@ -11,13 +11,14 @@ map $mt_trusted_proxy $mt_forwarded_for {
   default "-";
 }
 
-log_format mt '$remote_addr forwarded=$mt_forwarded_for user=$remote_user '
+log_format mt '$remote_addr forwarded="$mt_forwarded_for" user=$remote_user '
                '[$time_local] "$request" $status $body_bytes_sent "$http_user_agent"';
 
 server {
   listen MT_LISTEN ssl;
   ssl_certificate     MT_CERT;
   ssl_certificate_key MT_KEY;
+  ssl_protocols       TLSv1.2 TLSv1.3;
 
   # TRUSTED_PROXIES: when set, "allow" each entry, then "deny all".
   include /etc/nginx/mt/allow.conf;
@@ -30,6 +31,9 @@ server {
   add_header X-Frame-Options "SAMEORIGIN" always;
   add_header X-Content-Type-Options "nosniff" always;
   add_header Referrer-Policy "no-referrer" always;
+  # Selkies' page asks for the microphone and webcam only when their settings are on, which
+  # init-mt-access then allows for the page itself.
+  add_header Permissions-Policy "camera=MT_CAMERA, microphone=MT_MICROPHONE, geolocation=(), payment=()" always;
 
   access_log /dev/stdout mt;
   error_log  /dev/stderr error;

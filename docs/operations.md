@@ -75,6 +75,7 @@ To lock an account down:
         cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
         shm_size: 1gb
         mem_limit: 4g
+        pids_limit: 4096
         environment:
           MT_HEALTH: trading
         volumes:

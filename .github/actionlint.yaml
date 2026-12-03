@@ -1,0 +1,5 @@
+# actionlint's list of GitHub-hosted runner labels doesn't have ubuntu-26.04 yet. Remove this
+# once an actionlint release lists it.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

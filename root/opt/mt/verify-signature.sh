@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # verify-signature.sh metaquotes|microsoft|python <file>
 #
-# Verifies Authenticode signatures, timestamps, CRLs, and exact Subject O:
+# Verifies Authenticode signatures, a trusted timestamp (required), CRLs, and exact Subject O:
 #   metaquotes -> mt5setup.exe against system CA bundle
 #   microsoft  -> WebView2 installer against pinned microsoft-roots.pem
 #   python     -> Python installer against pinned microsoft-identity-root.pem
@@ -50,6 +50,7 @@ if [[ "$kind" == metaquotes ]]; then
 else
   crl() {
     curl -fsS --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 120 \
+      --max-filesize 10485760 \
       -o "$tmp/crl.der" "$microsoft_crls/$1" &&
       openssl crl -inform DER -in "$tmp/crl.der" >> "$2"
   }
@@ -118,6 +119,12 @@ if (( rc != 0 )) || ! grep -q -x 'Signature verification: ok' <<< "$report"; the
   done <<< "$report"
   refuse "failed its signature check (osslsigncode exit code $rc)."
 fi
+# MetaQuotes', Microsoft's and the Python Software Foundation's installers all carry a trusted
+# timestamp. Without one, the signature holds only while its certificate is valid, and a signature
+# made after the certificate's expiry or revocation can't be told from an earlier one.
+if [[ -z "$timestamp" ]]; then
+  refuse "has a valid signature, but no trusted timestamp."
+fi
 # Parse exact organizationName from matching signer certificate.
 serial="$(awk '/^Signer.s certificate:/ { s = 1 } s && /Serial *:/ { sub(/^[ \t]*Serial *: */, ""); print; exit }' <<< "$report")"
 matches=0
@@ -142,4 +149,4 @@ fi
 # The issuer's common name, from either name format: /C=US/O=.../CN=X (osslsigncode 2.9 and
 # older) or CN=X,O=...,C=US (newer).
 issuer_cn="$(sed -n -E 's/(^|.*[/,])CN=([^,/]*).*/\2/p' <<< "$issuer")"
-log "signature ok: signed by $signer, through ${issuer_cn:-$issuer}, timestamp ${timestamp:-none}"
+log "signature ok: signed by $signer, through ${issuer_cn:-$issuer}, timestamp $timestamp"

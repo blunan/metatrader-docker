@@ -1,5 +1,7 @@
 # Builds documentation from docs/ and publishes to GitHub Pages (https://metatrader-docker.blunan.com/).
-# Pull requests build and validate only.
+# Pull requests build and validate only. They also check what no other job covers on a PR that touches
+# neither the image nor the docs: that compose.yaml is valid, and the workflows' syntax (actionlint,
+# with ShellCheck on their run blocks).
 name: docs
 
 on:
@@ -42,6 +44,18 @@ jobs:
       # Validate inline compose.yaml in README.md matches compose.yaml
       - name: Check the README's compose.yaml against the file
         run: awk '/^```yaml$/ { f = 1; next } /^```$/ { if (f) exit } f' README.md | diff -u compose.yaml -
+
+      # The secret's file has to exist for Compose to read the file; its content doesn't matter here.
+      - name: Check that compose.yaml is valid
+        run: |
+          mkdir -p secrets
+          echo dummy-password-for-validation > secrets/password
+          docker compose -f compose.yaml config --quiet
+
+      # The official image bundles ShellCheck for the run blocks and reads .github/actionlint.yaml.
+      # Renovate updates the tag and the digest together.
+      - name: Lint the workflows
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
       - name: Build the guide
         run: mkdocs build --strict
