@@ -1,5 +1,5 @@
 # Builds, tests, and scans both images (desktop and headless) on PRs. On main, pushes them to GHCR and
-# Docker Hub and signs them with Cosign.
+# Docker Hub, signs them with Cosign and tags the commit with the build's number.
 name: image
 
 on:
@@ -224,6 +224,8 @@ jobs:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
+    outputs:
+      build_tag: ${{ steps.tag.outputs.build_tag }}
     # The Docker Hub token lives in this environment, which only main can deploy to.
     environment: docker-hub
     permissions:
@@ -392,8 +394,11 @@ jobs:
           }
           put index.json "$DIGEST" "${tags[@]}"
           put index-headless.json "$HEADLESS_DIGEST" "${headless_tags[@]}"
-          echo "tags=${tags[*]}" >> "$GITHUB_OUTPUT"
-          echo "headless_tags=${headless_tags[*]}" >> "$GITHUB_OUTPUT"
+          {
+            echo "build_tag=$build_tag"
+            echo "tags=${tags[*]}"
+            echo "headless_tags=${headless_tags[*]}"
+          } >> "$GITHUB_OUTPUT"
           # summary <title> <digest> <tag>...
           summary() {
             local listed="" tag
@@ -479,3 +484,44 @@ jobs:
         run: |
           echo "::error::Docker Hub login failed, so this build is on GHCR only. Renew DOCKERHUB_TOKEN in the docker-hub environment, then re-run this workflow."
           exit 1
+
+  # Its own job so the publish job, which holds the Docker Hub token, never gets contents: write.
+  # It runs even when publish fails at the Docker Hub steps: GHCR is already tagged by then, and
+  # the build tag output was set earlier. The ruleset keeps 20* tags from moving, so the job never
+  # updates one: an existing tag must already be on this commit, or the job fails.
+  git-tag:
+    name: Git tags
+    needs: publish
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.build_tag != '' }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write                          # creates the tags
+    steps:
+      - name: Tag the commit with the build's number
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_TAG: ${{ needs.publish.outputs.build_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_TAG" =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]] || { echo "::error::Unexpected build tag: $BUILD_TAG"; exit 1; }
+          for tag in "$BUILD_TAG" "$BUILD_TAG-headless"; do
+            # Look the tag up first, so a re-run doesn't depend on the wording of a create error.
+            if have="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha 2>&1)"; then
+              [[ "$have" == "$GITHUB_SHA" ]] || { echo "::error::Tag $tag points at $have, not $GITHUB_SHA"; exit 1; }
+              echo "$tag already points at $GITHUB_SHA"
+            elif [[ "$have" == *"HTTP 404"* ]]; then
+              # Lightweight tag, through the API: no checkout needed.
+              gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" > /dev/null ||
+                { echo "::error::Could not create tag $tag"; exit 1; }
+              echo "Created $tag"
+            else
+              echo "::error::Could not look up tag $tag: $have"
+              exit 1
+            fi
+          done
+          {
+            echo "### Git tags"
+            echo
+            echo "- \`$BUILD_TAG\`"
+            echo "- \`$BUILD_TAG-headless\`"
+          } >> "$GITHUB_STEP_SUMMARY"
