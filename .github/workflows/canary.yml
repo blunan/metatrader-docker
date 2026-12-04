@@ -1,7 +1,7 @@
 # Installs and starts MetaTrader in a fresh container every week, so a MetaQuotes, Microsoft
 # or Wine change that breaks first-time setup shows up before users hit it, then runs the
-# headless image on the /config it made. Also runs on PRs labeled manual-test (Wine, Windows
-# Python, base image) and on changes to the canary itself.
+# headless image on the /config it made. Also runs on PRs labeled manual-test (Renovate's image
+# updates: base image, Wine, osslsigncode, Windows Python) and on changes to the canary itself.
 # Not a required check: an outage at MetaQuotes or Microsoft must never block a merge.
 name: canary
 

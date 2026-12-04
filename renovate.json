@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Renovate configuration for base image digests, Wine, Windows Python, workflow actions, and tooling. Groups updates on the first Thursday of the month and labels base image, Wine and Python PRs manual-test, which runs the canary on them. PRs rebase only on conflicts (rebaseWhen), so update a PR's branch before merging it; one merge then doesn't rebuild every open PR.",
+  "description": "Renovate configuration for what ships in the image and for CI tooling. Non-major updates land in two PRs on the first Thursday of the month, image dependencies and CI tooling, because each extra PR costs a rebase (the ruleset requires up-to-date branches) and another canary run. Majors, including a Wine major, stay separate PRs. Image PRs are labeled manual-test, which runs the canary on them. PRs rebase only on conflicts (rebaseWhen), so update a PR's branch before merging it.",
   "extends": [
     "config:recommended",
     ":configMigration"
@@ -18,62 +18,51 @@
   "ignoreDeps": ["ghcr.io/blunan/metatrader-docker"],
   "packageRules": [
     {
-      "description": "The Dockerfile's base image digest updates; gated by review, CI and the canary. Dockerfile only: the workflows' docker:// actions (actionlint) are Docker images too, and don't need the canary.",
-      "matchManagers": ["dockerfile"],
-      "addLabels": ["docker", "manual-test"],
-      "minimumReleaseAgeBehaviour": "timestamp-optional"
+      "description": "Every image update, majors included, runs the canary (manual-test). The canary can't log in, so the checklist is manual. Matched by file so every manager (dockerfile, custom.regex, pip_requirements) lands here.",
+      "matchFileNames": ["Dockerfile", "root/opt/mt/python-requirements.txt", "root/opt/mt/run-terminal.sh"],
+      "addLabels": ["manual-test"],
+      "prBodyNotes": ["The canary installs and starts MetaTrader and Python but can't log in. Before merging, on tests/compose.dev.yaml check that a saved login survives a restart, and with MT_PYTHON=true on an existing dev/ directory, check the health check and run tests/python.sh."]
     },
     {
-      "description": "Batches minor and patch updates into a single monthly PR tested by CI.",
-      "matchManagers": ["!github-actions", "!pip_requirements"],
-      "matchDepNames": ["!winehq-staging", "!python/cpython", "!mtrojnar/osslsigncode"],
-      "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "Minor and Patch Updates",
-      "addLabels": ["minor-patch"]
+      "description": "Non-major image updates in one PR: base image digests, Wine, osslsigncode, Windows Python and its hashed packages. Majors stay separate PRs.",
+      "matchFileNames": ["Dockerfile", "root/opt/mt/python-requirements.txt", "root/opt/mt/run-terminal.sh"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "groupName": "image dependencies"
     },
     {
-      "description": "Groups GitHub Actions workflow pins, runners, and action updates.",
-      "matchManagers": ["github-actions"],
-      "pinDigests": true,
-      "groupName": "GitHub Actions",
-      "addLabels": ["github-actions"]
-    },
-    {
-      "description": "WineHQ Debian trixie staging updates with manual-test labels.",
+      "description": "WineHQ Debian trixie staging: the suite's index is the version source, and the .deb carries no release timestamp.",
       "matchDepNames": ["winehq-staging"],
       "registryUrls": ["https://dl.winehq.org/wine-builds/debian?suite=trixie&components=main&binaryArch=amd64"],
       "allowedVersions": "/^\\d+(\\.\\d+)+~trixie-\\d+$/",
-      "minimumReleaseAgeBehaviour": "timestamp-optional",
-      "addLabels": ["manual-test", "wine"],
-      "prBodyNotes": [
-        "The canary installs and starts MetaTrader on this PR. It can't log in, so before merging, check on tests/compose.dev.yaml that a saved login survives a restart."
-      ]
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
-      "description": "osslsigncode, which checks every installer's signature, as its own PR; the canary checks the real installers on it. Release tags only, not the macos-arm64-* ones.",
+      "description": "osslsigncode release tags only, not the macos-arm64-* ones.",
       "matchDepNames": ["mtrojnar/osslsigncode"],
-      "allowedVersions": "/^\\d+\\.\\d+$/",
-      "addLabels": ["manual-test", "osslsigncode"]
+      "allowedVersions": "/^\\d+\\.\\d+$/"
     },
     {
-      "description": "Windows Python 3.14 patch updates in run-terminal.sh, grouped with package updates.",
+      "description": "Windows Python stays on 3.14: the MetaTrader5 wheels and NumPy are pinned for it.",
       "matchDatasources": ["github-tags"],
       "matchDepNames": ["python/cpython"],
-      "allowedVersions": "/^3\\.14\\.\\d+$/",
-      "groupName": "Windows Python",
-      "addLabels": ["manual-test", "windows-python"],
-      "prBodyNotes": [
-        "The canary installs Python and checks its signature, but can't log in; verify locally before merging: start with tests/compose.dev.yaml and MT_PYTHON=true on an existing dev/data directory, check the health check, and run tests/python.sh for Python's connection to MetaTrader."
-      ]
+      "allowedVersions": "/^3\\.14\\.\\d+$/"
     },
     {
-      "description": "Pins hashin-managed MetaTrader5 and numpy wheels in root/opt/mt/python-requirements.txt.",
-      "matchFileNames": ["root/opt/mt/python-requirements.txt"],
-      "groupName": "Windows Python",
-      "addLabels": ["manual-test", "windows-python"],
-      "prBodyNotes": [
-        "The canary installs the packages (step 4 in the logs) but can't log in; verify locally before merging: test with tests/compose.dev.yaml and MT_PYTHON=true, and run tests/python.sh for Python's connection to MetaTrader."
-      ]
+      "description": "Base image digests have no release timestamp to age.",
+      "matchManagers": ["dockerfile"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "CI tooling in one PR: workflow actions, docker:// actions (actionlint) and the # renovate: tool versions (cosign, trivy, docker/cli). Matched by file, so it never overlaps image dependencies; majors stay separate.",
+      "matchFileNames": [".github/workflows/**"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "groupName": "CI tooling",
+      "addLabels": ["github-actions"]
+    },
+    {
+      "description": "Pins workflow actions to digests, so a moved tag can't change CI.",
+      "matchManagers": ["github-actions"],
+      "pinDigests": true
     },
     {
       "description": "Updates to what's in the image (Dockerfile, build/, root/, root-desktop/, root-headless/) are titled fix(deps), so release-please proposes a patch release. Workflow and tool updates stay chore(deps) and release nothing.",
