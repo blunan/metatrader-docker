@@ -122,6 +122,7 @@ MetaTrader starts a journal file each day, `data/.wine/drive_c/Program Files/Met
     - Build tags (e.g. `2026.11.0`): one fixed tag per build, counting from 0 each month. They never move, so pin one for a live account.
     - Commit tags (`sha-<commit>`): a commit's first build.
     - Headless tags: each tag above with `-headless` added (`2026.12.6-headless`), and `headless` for `latest`. Both images of a build share its number (see [Lockdown](#lockdown)).
+    - Git tags: builds are also tagged in git, on the commit each was built from: `YYYY.M.N`, and `YYYY.M.N-headless` from `2026.12.6`, the first headless build. Older daily builds keep their day tag (`20261030.1` to `20261129.2`; the three oldest have none). The build tags between two `vX.Y.Z` release tags are the builds that release covers: `git tag --list '20*' --sort=v:refname --merged v2.3.2 --no-merged v2.3.1`.
     - Months have no leading zero (`2026.9.0`), so the tags are valid SemVer and update tools order them on their own. To keep an update tool on one kind of tag, give it a pattern: `^\d{4}\.\d{1,2}\.\d+$` for build tags, `^\d{4}\.\d{1,2}$` for month tags.
     - Images up to 1.1.9 were also tagged by day (e.g. `20261019.1`). Those tags stay in the registry but get no new builds: move to a build or month tag.
 - **Rollbacks:** Pin the previous build tag instead of `latest`.

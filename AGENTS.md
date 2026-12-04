@@ -313,7 +313,7 @@ Do not assume host Python and Wine Python share the same packages or runtime env
 3. Access and security integration tests, and the headless tests.
 4. Trivy vulnerability scanning of both images.
 5. Secret scanning.
-6. Image publication to GHCR, mirrored to Docker Hub with the same digest. Headless tags add `-headless` (`headless` in place of `latest`) and share the desktop build's number.
+6. Image publication to GHCR, mirrored to Docker Hub with the same digest. Headless tags add `-headless` (`headless` in place of `latest`) and share the desktop build's number. The `git-tag` job then tags the built commit `YYYY.M.N` and `YYYY.M.N-headless` (a ruleset protects `20*` tags).
 7. Cosign keyless image signing.
 
 `.github/workflows/canary.yml` runs `tests/canary.sh` on both images weekly, on PRs labeled `manual-test` and on changes to the canary. It builds from the checkout, never from GHCR, and isn't a required check, so an outage at MetaQuotes or Microsoft never blocks a merge.
