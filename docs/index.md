@@ -23,7 +23,7 @@ Not affiliated with or endorsed by MetaQuotes or Microsoft.
 ## What you need
 
 - **System:** Linux host on amd64 (x86-64) with Docker Engine (Compose v2 optional). MetaTrader is 64-bit Windows software without ARM support.
-- **Resources:** ~4 GB RAM and ~10 GB disk space: the image takes about 5.5 GB (the headless one 2.3 GB), and `/config` grows with price history.
+- **Resources:** ~4 GB RAM and ~10 GB disk space: the image takes about 5.5 GB (the headless one 2.3 GB), and `/config` grows with price history. A 2 GB server runs one account without HTML panes or backtests (see [Small servers](using.md#small-servers)).
 - **Access:** SSH or local console access to the host.
 
 Follow the [quick start](quick-start.md) to begin.
