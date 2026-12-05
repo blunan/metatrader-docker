@@ -28,7 +28,33 @@ Work in MetaTrader and MetaEditor through the browser desktop, and optionally ru
     - If the container hits its memory limit, the background OOM helper prioritizes stopping Edge renderer processes over MetaTrader. If a pane goes blank, close and reopen it.
     - For regular browsing of Market or Help, set `mem_limit: 6g` (`--memory 6g`).
     - The MQL5 reference is also available online at <https://www.mql5.com/en/docs>.
-- **Typical memory footprint:** ~0.5 GB idle/headless, ~1.5 GB connected with charts/EAs, ~2.4 GB during backtests, up to 4 GB with HTML panes open.
+- **Typical memory footprint:** about 0.5 GB on the desktop image and 0.4 GB on the headless image with one EA on four charts, more with each chart, symbol and EA; about 2.4 GB during backtests; up to 4 GB with HTML panes open.
+
+### Small servers { #small-servers }
+
+One account runs on a 2 GB server. Give the container 1.5 GB, which leaves about 0.5 GB for the system and Docker, and one CPU. In `compose.yaml`, replace `shm_size` and `mem_limit` with:
+
+```yaml
+    shm_size: 512m
+    mem_limit: 1536m
+    cpus: 1
+```
+
+These limits ran for 72 hours on build `2026.12.6` (MetaTrader 5 build 6363), both images at once, each logged in to a demo account with one EA on four charts, `MT_HEALTH=trading`, no swap, the browser closed and no HTML pane open:
+
+| | Desktop image | Headless image |
+|---|---|---|
+| Memory in use, mean (as `docker stats` shows it) | 472 MiB | 376 MiB |
+| Memory, peak with file cache | 1012 MiB (66% of the limit) | 858 MiB (56% of the limit) |
+| CPU, mean / busiest 10 minutes (share of one CPU) | 30% / 56% | 28% / 58% |
+| OOM kills, restarts, unhealthy samples (every 10 minutes) | None | None |
+
+- **Peaks follow reconnects:** memory peaked after the broker dropped the connection and MetaTrader reconnected, mostly in file cache that the kernel frees before it stops a process. Seven drops in 72 hours all came back within 8 minutes, inside `MT_HEALTH`'s 10 minutes.
+- **The headless image leaves the most room:** about 100 MiB less, with nothing listening (see [Lockdown](operations.md#lockdown)).
+- **Doesn't fit in 1.5 GB:**
+    - **HTML panes:** Market alone can push usage toward 4 GB. At the limit, the OOM helper stops Edge's processes first, and the pane goes blank.
+    - **Backtests:** about 2.4 GB. Run Strategy Tester on another machine, or raise `mem_limit` while you backtest.
+- **Not measured:** Python (`MT_PYTHON=true`), more EAs or symbols, and the desktop streamed to an open browser tab, which adds CPU. After adding any of them, watch `docker stats metatrader-docker` for a day.
 
 ## Python
 
