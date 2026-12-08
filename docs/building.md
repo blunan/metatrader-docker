@@ -70,18 +70,18 @@ release-please keeps a release pull request open with the next version and its `
 
 ## This guide
 
-The documentation is built with [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/) from `docs/`, `overrides/` and `mkdocs.yml`. Dependencies are pinned with hashes in `docs/requirements.txt` (generated from `docs/requirements.in` via `pip-compile --generate-hashes`).
+The documentation is built with [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/) from `docs/`, `overrides/` and `mkdocs.yml`. Dependencies are pinned with hashes in `docs/requirements.txt` (generated from `docs/requirements.in` via `pip-compile --generate-hashes`). Renovate ignores both files (`ignorePaths` in `renovate.json`): it would bump the hashed pins one package at a time instead of resolving them together, and it can't re-run the lock command with its Python version and `--uploaded-prior-to` cutoff.
 
 Preview it in a throwaway container on the same Python version as CI (`python-version` in `.github/workflows/docs.yml`):
 
 ```sh
-docker run --rm -it -p 127.0.0.1:8000:8000 -v "$PWD:/work:ro" -w /work python:3.14-slim-trixie \
+docker run --rm -it -p 127.0.0.1:8000:8000 -v "$PWD:/work:ro" -w /work python:3.15-slim-trixie \
   sh -c 'pip install -q --root-user-action=ignore --require-hashes -r docs/requirements.txt && mkdocs serve -a 0.0.0.0:8000'
 ```
 
 Browse to `http://127.0.0.1:8000`. `mkdocs build --strict` verifies links, matching CI checks; in the container, run it with `--site-dir /tmp/site`, since the checkout is mounted read-only.
 
-Without Docker, preview it locally with Python 3.14:
+Without Docker, preview it locally with Python 3.15:
 
 ```sh
 python3 -m venv .venv
