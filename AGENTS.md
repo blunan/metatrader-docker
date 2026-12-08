@@ -56,7 +56,7 @@ Always inspect the actual repository before assuming a file exists. Preserve exi
 This repository builds an amd64 Docker image, so Docker is the toolchain and there is no dev container. Use the first option that works; agents follow the same order.
 
 1. **Throwaway containers (recommended):** build the image, run the tests, ShellCheck and the docs preview with `docker` commands that leave nothing behind. The checkout is mounted read-only.
-2. **Local toolchain:** ShellCheck and Python 3.14 for the docs, only without Docker. The image build and tests always need Docker on an amd64 host.
+2. **Local toolchain:** ShellCheck and Python 3.15 for the docs, only without Docker. The image build and tests always need Docker on an amd64 host.
 
 ### Throwaway containers
 
@@ -107,7 +107,7 @@ git ls-files | while read -r f; do head -n 1 "$f" | grep -q -E '^#!.*[/ ](ba)?sh
 Documentation build, on the Python version CI uses:
 
 ```sh
-docker run --rm -v "$PWD:/work:ro" -w /work python:3.14-slim-trixie \
+docker run --rm -v "$PWD:/work:ro" -w /work python:3.15-slim-trixie \
   sh -c 'pip install -q --root-user-action=ignore --require-hashes -r docs/requirements.txt && mkdocs build --strict --site-dir /tmp/site'
 ```
 
@@ -116,7 +116,7 @@ For a live preview, add `-it -p 127.0.0.1:8000:8000` and run `mkdocs serve -a 0.
 ### Local toolchain
 
 - **ShellCheck:** pipe the same file list to `xargs shellcheck`.
-- **Documentation,** with Python 3.14:
+- **Documentation,** with Python 3.15:
 
 ```sh
 python3 -m venv .venv
