@@ -21,7 +21,7 @@ concurrency:
 env:
   # The runner's own Docker blocks socketcall, which Wine needs; same pin as image.yml.
   # renovate: datasource=github-tags depName=docker/cli
-  DOCKER_VERSION: v29.10.0
+  DOCKER_VERSION: v29.10.1
 
 jobs:
   canary:

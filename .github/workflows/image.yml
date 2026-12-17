@@ -30,11 +30,11 @@ env:
   IDENTITY: https://github.com/blunan/metatrader-docker/.github/workflows/image.yml@refs/heads/main
   ISSUER: https://token.actions.githubusercontent.com
   # renovate: datasource=github-releases depName=sigstore/cosign
-  COSIGN_VERSION: v3.1.4
+  COSIGN_VERSION: v3.1.6
   # renovate: datasource=github-releases depName=aquasecurity/trivy
-  TRIVY_VERSION: v0.76.2
+  TRIVY_VERSION: v0.77.0
   # renovate: datasource=github-tags depName=docker/cli
-  DOCKER_VERSION: v29.10.0
+  DOCKER_VERSION: v29.10.1
 
 jobs:
   test:
@@ -184,7 +184,7 @@ jobs:
         if: steps.changes.outputs.image == 'true'
         run: tests/headless.sh --host metatrader-docker:ci-headless
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: steps.changes.outputs.image == 'true'
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
@@ -333,7 +333,7 @@ jobs:
           check index "$DIGEST" "$TESTED"
           check index-headless "$HEADLESS_DIGEST" "$HEADLESS_TESTED"
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
 
