@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.3](https://github.com/blunan/metatrader-docker/compare/v2.3.2...v2.3.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* refresh Debian packages in CI builds daily, not from a stale cached layer ([#95](https://github.com/blunan/metatrader-docker/issues/95)) ([6c88c67](https://github.com/blunan/metatrader-docker/commit/6c88c675c5e851a7c2cea9691bbe128737cfd9f2))
+
 ## [2.3.2](https://github.com/blunan/metatrader-docker/compare/v2.3.1...v2.3.2) (2026-12-03)
 
 
