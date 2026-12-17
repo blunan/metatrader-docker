@@ -50,6 +50,7 @@ The `Dockerfile` builds both images from one set of files: `root/` for both, `ro
 
 - `shellcheck` across all scripts.
 - Builds of both images, then `tests/access.sh --host` and `tests/headless.sh --host`, on pinned Docker Engine (`DOCKER_VERSION`).
+- The builds pass `PACKAGES_DATE`, the UTC date, as a build argument. It rebuilds the layer that installs Wine and upgrades Debian packages once a day, so the layer cache never ships packages older than a day, and Trivy never scans stale ones against a current database. Unset, as in a local build, it changes nothing.
 - Trivy vulnerability and secret scanning of both images (fails on fixable HIGH/CRITICAL findings; exceptions documented in `.trivyignore.yaml`).
 
 On `main`, the workflow pushes each verified image to GHCR and Docker Hub in one push, so both registries get the same digest, signs it on each with Cosign, and tags it `latest`, a month tag, a build tag and `sha-<commit>` on each, with `-headless` added for the headless image and `headless` in place of `latest` (see [Security and verification](verify.md)). It also creates the git tags `YYYY.M.N` and `YYYY.M.N-headless` on the built commit, in a separate job that has `contents: write` and no registry credentials. The Docker Hub token is an environment secret of `docker-hub`, which only `main` can use. If its login fails, the build still goes to GHCR, and the job fails at the end so you renew the token.
