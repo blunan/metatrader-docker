@@ -77,6 +77,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # A new date rebuilds the layer that upgrades Debian packages, so the canary tests current ones.
+      - name: Today's date, for the package refresh
+        id: day
+        if: steps.needed.outputs.run == 'true'
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
       # Built from the checkout, never pulled; only the base images come from GHCR.
       - name: Build
         if: steps.needed.outputs.run == 'true'
@@ -88,6 +94,7 @@ jobs:
           provenance: false
           sbom: false
           cache-from: type=gha
+          build-args: PACKAGES_DATE=${{ steps.day.outputs.day }}
 
       - name: Build headless
         if: steps.needed.outputs.run == 'true'
@@ -100,6 +107,7 @@ jobs:
           provenance: false
           sbom: false
           cache-from: type=gha,scope=headless
+          build-args: PACKAGES_DATE=${{ steps.day.outputs.day }}
 
       - name: Install, start and restart MetaTrader, then the headless image on its /config
         if: steps.needed.outputs.run == 'true'

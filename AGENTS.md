@@ -309,7 +309,7 @@ Do not assume host Python and Wine Python share the same packages or runtime env
 `.github/workflows/image.yml` performs:
 
 1. ShellCheck.
-2. Builds of both images.
+2. Builds of both images. `PACKAGES_DATE`, the UTC date, rebuilds the cached Wine and `apt-get upgrade` layer daily; the canary passes it too, and the publish job reuses the test job's value so the pushed layers equal the tested ones.
 3. Access and security integration tests, and the headless tests.
 4. Trivy vulnerability scanning of both images.
 5. Secret scanning.

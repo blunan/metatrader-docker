@@ -9,6 +9,9 @@ ARG STRIP_WINE_DEBUG=true
 # Pinned WineHQ staging release; updated via Renovate.
 # renovate: datasource=deb depName=winehq-staging
 ARG WINE_VERSION=11.23~trixie-1
+# CI sets this to the UTC date, so the cached Wine and upgrade layer is rebuilt daily. Unset, it
+# changes nothing.
+ARG PACKAGES_DATE
 
 # osslsigncode, built from its signed source. It parses each downloaded installer before
 # trusting it, and Debian trixie's 2.9 has memory-safety bugs in that code, fixed in 2.12 and
@@ -53,6 +56,7 @@ FROM ghcr.io/linuxserver/baseimage-debian:trixie@sha256:c20115d325106d012e0510ea
 
 ARG STRIP_WINE_DEBUG
 ARG WINE_VERSION
+ARG PACKAGES_DATE
 
 # The same user, home and Wine prefix as the desktop image, so a /config moves between them.
 ENV HOME=/config \
@@ -107,6 +111,7 @@ FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:fd79232cd3b1ce081
 
 ARG STRIP_WINE_DEBUG
 ARG WINE_VERSION
+ARG PACKAGES_DATE
 
 # Runtime defaults: locked-down Selkies streaming over Unix socket to nginx,
 # audio enabled without mic/webcam, sharing, collaboration and printing locked off
