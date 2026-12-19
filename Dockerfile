@@ -16,7 +16,7 @@ ARG PACKAGES_DATE
 # osslsigncode, built from its signed source. It parses each downloaded installer before
 # trusting it, and Debian trixie's 2.9 has memory-safety bugs in that code, fixed in 2.12 and
 # 2.13 (CVE-2026-39853, CVE-2026-39855, CVE-2026-39856, CVE-2025-70888).
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS osslsigncode
+FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747 AS osslsigncode
 
 # renovate: datasource=github-releases depName=mtrojnar/osslsigncode
 ARG OSSLSIGNCODE_VERSION=2.16
@@ -52,7 +52,7 @@ EOF
 # The headless image: MetaTrader on linuxserver's plain Debian base, without Selkies, nginx or
 # audio, so nothing listens. You set MetaTrader up on the desktop image, then run this one on the
 # same /config.
-FROM ghcr.io/linuxserver/baseimage-debian:trixie@sha256:c20115d325106d012e0510eaa563ee694a4b3807b5f0a3e8cf90a02378f23b00 AS headless
+FROM ghcr.io/linuxserver/baseimage-debian:trixie@sha256:c00729a6a80ccc196e249c7e062ff19d5e2e66b4cb7cb18f1fa50ae0f9f459f6 AS headless
 
 ARG STRIP_WINE_DEBUG
 ARG WINE_VERSION
@@ -107,7 +107,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5m --retries=3 \
   CMD ["/opt/mt/healthcheck.sh"]
 
 # The desktop image.
-FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:fd79232cd3b1ce0810ab84494fc0cc79e297981fd42101d74aab673f969574cb AS desktop
+FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:bf37585b504a8491c0478ee7178cd7b6d10a690cc57208b99df8cd50c6ab7a0c AS desktop
 
 ARG STRIP_WINE_DEBUG
 ARG WINE_VERSION
