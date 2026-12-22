@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.4](https://github.com/blunan/metatrader-docker/compare/v2.3.3...v2.3.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** update image dependencies ([#97](https://github.com/blunan/metatrader-docker/issues/97)) ([87bb02a](https://github.com/blunan/metatrader-docker/commit/87bb02aed354b92ccd3c55a0fa3550196425358a))
+* stop passing the login and single sign-on cookies on to Selkies ([#99](https://github.com/blunan/metatrader-docker/issues/99)) ([d3bffa5](https://github.com/blunan/metatrader-docker/commit/d3bffa5e498cb2a3791eb76f6500d9e90f07d430))
+
 ## [2.3.3](https://github.com/blunan/metatrader-docker/compare/v2.3.2...v2.3.3) (2026-12-17)
 
 
