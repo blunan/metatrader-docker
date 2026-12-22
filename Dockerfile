@@ -106,8 +106,11 @@ LABEL org.opencontainers.image.title="MetaTrader in Docker (headless)" \
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5m --retries=3 \
   CMD ["/opt/mt/healthcheck.sh"]
 
-# The desktop image.
-FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:fd79232cd3b1ce0810ab84494fc0cc79e297981fd42101d74aab673f969574cb AS desktop
+# The desktop image, held on linuxserver's last Selkies 2.2.1 build (2026-11-28). linuxserver's
+# later builds ship Selkies 2.3, which drops the nginx, Openbox, X and PulseAudio services this
+# stage patches and depends on, so moving to it is a migration of its own. The tag names that one
+# build, and renovate.json skips this image until that migration.
+FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie-7f8aa92e-ls154@sha256:fd79232cd3b1ce0810ab84494fc0cc79e297981fd42101d74aab673f969574cb AS desktop
 
 ARG STRIP_WINE_DEBUG
 ARG WINE_VERSION
