@@ -21,7 +21,7 @@ mt_dir="$WINEPREFIX/drive_c/Program Files/MetaTrader 5"
 webview2_dir="$WINEPREFIX/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application"
 # Windows Python for MT_PYTHON=true (pinned to newest MetaTrader5-compatible series).
 # renovate: datasource=github-tags depName=python/cpython extractVersion=^v(?<version>\d+\.\d+\.\d+)$
-python_version=3.14.10
+python_version=3.14.11
 python_series="${python_version%.*}"
 python_dir="$WINEPREFIX/drive_c/Program Files/Python${python_series//./}"
 # Pinned requirements with hashes; updated via Renovate.
