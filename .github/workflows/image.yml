@@ -176,7 +176,7 @@ jobs:
           echo "layers=$layers" >> "$GITHUB_OUTPUT"
           echo "headless=$headless" >> "$GITHUB_OUTPUT"
 
-      - name: Access tests (T1–T23)
+      - name: Access tests (T1–T25)
         if: steps.changes.outputs.image == 'true'
         run: tests/access.sh --host metatrader-docker:ci
 
