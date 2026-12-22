@@ -39,7 +39,7 @@ Browse to `https://<machine>.<tailnet>.ts.net:3001`. `https+insecure` tells Tail
 
 ## Behind a reverse proxy
 
-A reverse proxy provides custom domain routing, public TLS certificates, and centralized authentication (Cloudflare Access, Authelia, Authentik). Desktop password authentication remains active behind the proxy.
+A reverse proxy provides custom domain routing, public TLS certificates, and centralized authentication (Cloudflare Access, Authelia, Authentik). Desktop password authentication remains active behind the proxy. The container's nginx checks the login itself. It doesn't pass the login, any cookie, or Cloudflare Access's and Authentik's tokens on to Selkies.
 
 ### What every proxy needs
 

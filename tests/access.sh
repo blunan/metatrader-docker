@@ -226,12 +226,12 @@ code() {
   docker exec "$run-$from" curl -sk --http1.1 -o /dev/null -w '%{http_code}' --max-time 5 "$@" || true
 }
 
-# ws <host:port> <path> <origin>: returns WebSocket handshake HTTP status code.
+# ws <host:port> <path> <origin> [curl options...]: returns WebSocket handshake HTTP status code.
 ws() {
   code -u "$user:$password" --max-time 3 \
     -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
     -H 'Sec-WebSocket-Version: 13' -H "Sec-WebSocket-Key: $key" \
-    -H "Origin: $3" "https://$1$2"
+    -H "Origin: $3" "${@:4}" "https://$1$2"
 }
 
 # security_headers <curl options and URL...>: asserts presence of all five security headers.
@@ -1516,6 +1516,89 @@ if ready journal; then
   fi
 fi
 docker rm -f -v "$run-journal" > /dev/null
+
+echo "Credentials don't go on to Selkies (T25)"
+# Selkies' own login is off, so nginx has no reason to pass on the password or the single sign-on
+# cookies and tokens a reverse proxy in front adds. The desktop user (MetaTrader and its EAs) owns
+# the socket's folder, so it can bind its own listener at the socket's path: a stand-in listener,
+# in a container of its own, records what nginx sends it for the test's request, and only the
+# header names, so no credential is ever written down. It answers any other request (the health
+# check's probe goes through the same socket) and keeps waiting.
+start "$net" authhdr "${with_password[@]}"
+if ready authhdr; then
+  docker exec -i -u abc "$run-authhdr" sh -c 'cat > /tmp/fake-selkies.py' << 'PY'
+import os, socket, time
+path = "/run/selkies/selkies.sock"
+out = "/tmp/fake-selkies.headers"
+os.unlink(path)
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(path)
+os.chmod(path, 0o775)
+server.listen()
+open("/tmp/fake-selkies.ready", "w").close()
+deadline = time.monotonic() + 40
+try:
+    while (remaining := deadline - time.monotonic()) > 0:
+        server.settimeout(remaining)
+        conn, _ = server.accept()
+        done = False
+        try:
+            with conn:
+                conn.settimeout(5)
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                lines = data.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+                request = lines[0].rsplit(" ", 1)[0]
+                # Only a complete request counts: a cut-off one could miss the very headers checked.
+                done = request == "GET /api/websockets" and b"\r\n\r\n" in data
+                # Written before the reply, so the test finds the file once its request returns.
+                if done:
+                    names = [request] + [line.split(":", 1)[0].lower() for line in lines[1:]]
+                    with open(out + ".tmp", "w") as f:
+                        f.write("\n".join(names) + "\n")
+                    os.rename(out + ".tmp", out)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        except OSError:
+            # A client that drops or stalls: wait for the next one.
+            pass
+        if done:
+            break
+finally:
+    server.close()
+PY
+  docker exec -d -u abc "$run-authhdr" /usr/bin/python3 -I /tmp/fake-selkies.py
+  stand_in=no
+  for _ in $(seq 1 50); do
+    if docker exec "$run-authhdr" test -e /tmp/fake-selkies.ready; then
+      stand_in=yes
+      break
+    fi
+    sleep 0.2
+  done
+  check "T25: (setup) the desktop user replaces Selkies' socket with its own listener" yes "$stand_in"
+  # The browser's own request, with the login, and what Authelia, Authentik or Cloudflare Access
+  # add in front.
+  ws "$run-authhdr:3001" /api/websockets "https://$run-authhdr:3001" \
+    -H 'Cookie: authelia_session=t25; authentik_session=t25; CF_Authorization=t25' \
+    -H 'Cf-Access-Jwt-Assertion: t25' -H 'X-authentik-jwt: t25' > /dev/null
+  seen="$(docker exec "$run-authhdr" cat /tmp/fake-selkies.headers 2> /dev/null || true)"
+  arrived=no
+  grep -qx 'GET /api/websockets' <<< "$seen" && arrived=yes
+  check "T25: the request reached the stand-in listener" yes "$arrived"
+  # With nothing recorded, each check reads "unknown" and fails rather than passing on silence.
+  for header in authorization cookie cf-access-jwt-assertion x-authentik-jwt; do
+    forwarded=unknown
+    if [[ "$arrived" == yes ]]; then
+      forwarded="$(grep -qx "$header" <<< "$seen" && echo yes || echo no)"
+    fi
+    check "T25: nginx doesn't pass the $header header on to Selkies" no "$forwarded"
+  done
+fi
+docker rm -f -v "$run-authhdr" > /dev/null
 
 echo "TRUSTED_PROXIES (T3, T4)"
 start "$net" proxies "${with_password[@]}" -e "TRUSTED_PROXIES=$(ip_of probe)"
